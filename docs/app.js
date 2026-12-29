@@ -1,5 +1,5 @@
-import { articles, loadArticles, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js'
-import { writer } from './writer.js'
+import { articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=2'
+import { writer } from './writer.js?v=2'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
@@ -25,10 +25,11 @@ const meta = post => `<div class="meta"><span>${esc(post.category)}</span><time 
 let filter = '全部'
 let layout = read('view','grid')
 let featured
+let first=true
 
 function heart(post, detail = false) {
-  const { liked } = reactions(post.id)
-  return `<button data-like="${post.id}" aria-label="${liked?'取消点赞':'点赞'}" aria-pressed="${liked}">${icon('heart')}${detail?(liked?'已点赞':'点赞'):''} ${Number(liked)}</button>`
+  const { liked, likes } = reactions(post.id)
+  return `<button data-like="${post.id}" aria-label="${liked?'取消点赞':'点赞'}" aria-pressed="${liked}">${icon('heart')}${detail?(liked?'已点赞':'点赞'):''} ${likes}</button>`
 }
 
 function card(post) {
@@ -37,7 +38,7 @@ function card(post) {
     <div class="info">${meta(post)}<h3>${link(post)}</h3>
       <p>${esc(post.summary)}</p>
       <div class="actions">${heart(post)}
-        <a href="${url(post)}/comments" aria-label="查看评论">${icon('comment')} ${reactions(post.id).comments.length}</a>
+        <a href="${url(post)}/comments" aria-label="查看评论">${icon('comment')} ${reactions(post.id).count}</a>
       </div>
     </div>
   </article>`
@@ -73,39 +74,72 @@ function home() {
   showCards()
 }
 
+function updateCounts() {
+  for (const btn of app.querySelectorAll('[data-like]')) {
+    const post=articles.find(p=>p.id===btn.dataset.like)
+    if(!post || btn.disabled) continue
+    const actions=btn.parentElement
+    const detail=!!btn.closest('#interactions')
+    btn.outerHTML=heart(post,detail)
+    actions.querySelector('a').innerHTML=`${icon('comment')} ${detail?'评论 ':''}${reactions(post.id).count}`
+  }
+}
 function interactions(post) {
-  const { comments } = reactions(post.id)
-  $('#interactions').innerHTML = `<div class="actions">
+  const area=$('#interactions')
+  area.innerHTML = `<div class="actions">
     ${heart(post,true)}
-    <a href="${url(post)}/comments">${icon('comment')} 评论 ${comments.length}</a>
+    <a href="${url(post)}/comments">${icon('comment')} 评论 ${reactions(post.id).count}</a>
   </div>
   <section id="comments">
-    <h2>评论 <small>${comments.length}</small></h2>
-    <p class="muted">当前为体验版，点赞和评论仅保存在此浏览器，其他读者不可见。</p>
+    <h2>评论 <small></small></h2>
+    <p class="muted">留言会公开显示。使用同一浏览器可撤回自己的评论。</p>
     <form><textarea name="body" aria-label="评论内容" placeholder="写下你的想法…" maxlength="1000" required></textarea>
     <div class="row"><input name="nickname" placeholder="昵称（选填）" aria-label="昵称" maxlength="24">
-    <button class="primary">保存评论</button></div></form>
-    ${comments.map((c,i) => `<div class="comment"><div class="row"><strong>${esc(c.name)}</strong><small>${esc(c.time)}</small><button data-remove="${i}">删除</button></div><p>${esc(c.body)}</p></div>`).join('')}
+    <button class="primary">发表评论</button></div></form>
+    <div id="entries" aria-live="polite">正在读取评论…</div>
+    <button id="more" hidden>加载更多评论</button>
   </section>`
   const form = $('#comments form')
-  form.onsubmit = e => {
+  const entries=$('#entries')
+  const more=$('#more')
+  let busy=false
+  async function refresh(action,options={},append=false) {
+    if(busy) return
+    busy=true
+    form.querySelector('button').disabled=more.disabled=true
+    try {
+      const items=await react(action,post.id,options)
+      if(!area.isConnected) return
+      const html=items.map(c=>`<div class="comment"><div class="row"><strong>${esc(c.nickname)}</strong><small>${new Date(c.created_at).toLocaleString('zh-CN')}</small>${c.removable?`<button data-remove="${c.id}">删除</button>`:''}</div><p>${esc(c.body)}</p></div>`).join('')
+      if (append) entries.insertAdjacentHTML('beforeend',html)
+      else entries.innerHTML=html || '<p class="muted">暂无评论，欢迎留下第一条。</p>'
+      if(action==='comment') form.elements.body.value=''
+      const {count}=reactions(post.id)
+      area.querySelector('small').textContent=count
+      more.hidden=entries.querySelectorAll('.comment').length>=count
+      updateCounts()
+    } catch(err) {
+      if(!area.isConnected) return
+      notify(err.message)
+      if(action==='read' && !append) entries.innerHTML='<button id="retry">读取失败，点击重试</button>'
+    } finally {
+      busy=false
+      form.querySelector('button').disabled=more.disabled=false
+    }
+  }
+  form.onsubmit=e=>{
     e.preventDefault()
-    const body = form.elements.body.value.trim()
-    if (!body) return notify('请先写下评论')
-    const state = reactions(post.id)
-    state.comments.unshift({name:form.elements.nickname.value.trim() || '匿名读者', body, time:new Date().toLocaleString('zh-CN')})
-    if (!save('article:'+post.id,state)) return notify('无法保存，请检查浏览器存储空间')
-    interactions(post)
-    notify('评论已保存在此浏览器')
+    const message=form.elements.body.value.trim()
+    if(!message) return notify('请先写下评论')
+    refresh('comment',{message,nick:form.elements.nickname.value.trim()})
   }
-  $('#comments').onclick = e => {
-    const button = e.target.closest('[data-remove]')
-    if (!button || !confirm('删除这条本地评论？')) return
-    const state = reactions(post.id)
-    state.comments.splice(Number(button.dataset.remove),1)
-    if (save('article:'+post.id,state)) interactions(post)
-    else notify('删除失败，请检查浏览器存储设置')
+  entries.onclick=e=>{
+    if(e.target.closest('#retry')) return refresh('read')
+    const button=e.target.closest('[data-remove]')
+    if(button && confirm('删除这条公开评论？')) refresh('remove',{target:button.dataset.remove})
   }
+  more.onclick=()=>refresh('read',{skip_rows:entries.querySelectorAll('.comment').length},true)
+  refresh('read')
 }
 
 function detail(post) {
@@ -136,7 +170,7 @@ function about() {
     <div class="prose"><p>你好，欢迎来读信。</p>
     <p>这里收着旅途中的见闻、书页边的笔记，还有散步时冒出来的念头。把它们写下来，寄给偶然路过这里的你。</p>
     <p>如果是第一次来，可以从<a href="#/archive">归档</a>挑一篇慢慢读。</p>
-    </div><p class="muted">网站正在试运行，现有文章为示例，互动记录仅保存在本机。</p></div>`
+    </div><p class="muted">无需注册即可点赞和留言。昵称和留言内容会公开显示，请勿填写私人信息。</p></div>`
 }
 
 const finder = $('#finder')
@@ -177,17 +211,20 @@ $('#theme').onclick = () => {
   theme(dark)
   save('dark',dark)
 }
-app.addEventListener('click',e=>{
+app.addEventListener('click',async e=>{
   const button = e.target.closest('button')
   if (!button) return
   const {like,filter:category,layout:view} = button.dataset
   if (like) {
-    const post = articles.find(p=>p.id===like)
-    const state = reactions(like)
-    state.liked = !state.liked
-    if (!save('article:'+like,state)) return notify('请允许浏览器保存数据')
-    button.outerHTML = heart(post,!!$('#interactions'))
-    notify(state.liked?'点赞已保存在此浏览器':'已取消点赞')
+    button.disabled=true
+    try {
+      await react(reactions(like).liked?'unlike':'like',like)
+      button.disabled=false
+      updateCounts()
+    } catch(err) {
+      button.disabled=false
+      notify(err.message)
+    }
   }
   if (category || view) {
     if(category) filter=category
@@ -209,17 +246,22 @@ function route() {
   else if (page==='archive') archive()
   else if (page==='about') about()
   else if (post && app.dataset.post!==id) detail(post)
-  else if (!page) home()
+  else if (!page) {home(); if(!first) react('stats').then(updateCounts).catch(()=>{})}
   else if (!post) app.innerHTML='<div class="page"><h1>未找到文章</h1><a href="#/">返回首页</a></div>'
+  first=false
   app.dataset.post = post ? id : ''
   if (part==='comments' && post) {
     $('#comments').scrollIntoView()
     $('#comments textarea').focus({preventScroll:true})
   } else window.scrollTo(0,0)
 }
+if (/^#(access_token|error)=/.test(location.hash)) history.replaceState(null,'','#/write')
+app.innerHTML='<div class="page muted">正在读取文章…</div>'
 try {
+  const initialStats=react('stats').catch(()=>null)
   await loadArticles()
   route()
+  initialStats.then(updateCounts)
   window.addEventListener('hashchange',route)
 } catch(error) {
   console.error(error)

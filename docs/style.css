@@ -208,3 +208,17 @@ summary{cursor:pointer;margin-bottom:10px}
   .hero{padding-inline:16px}
 }
 details a{color:var(--blue);text-decoration:underline}
+[hidden]{display:none!important}
+button:disabled{cursor:progress;opacity:.58}
+.signin{max-width:420px;margin:8vh auto}
+.signin label,.signin input{display:block;width:100%}
+.signin label{margin:22px 0}
+.signin input{margin-top:6px}
+.signin button{width:100%;margin:12px 0 24px}
+.signin [role=alert],#deletePost{color:#bb5540}
+#manage{max-width:100%;width:190px;font-size:14px}
+#exit{margin-left:auto;color:var(--blue)}
+.editor details{margin:18px 0}
+.editor #passwordForm input{flex:1;min-width:180px}
+#more,#retry{color:var(--blue);padding:10px}
+@media(max-width:560px){.exports{flex-wrap:wrap}.editor h1{font-size:25px}.editor #manage{width:100%}}

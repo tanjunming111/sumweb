@@ -1,4 +1,4 @@
-import { categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js'
+import { signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=2'
 
 function today() {
   const d = new Date()
@@ -12,14 +12,43 @@ function download(name, content) {
   setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
 
+function signIn(app,icon) {
+  app.innerHTML=`<section class="page signin">
+    <h1>作者登录</h1><p class="muted">仅限站长。读者无需登录即可点赞和评论。</p>
+    <form><label>邮箱<input name="email" type="email" autocomplete="username" placeholder="站长邮箱" required></label>
+    <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+    <p role="alert"></p>
+    <button class="primary">登录工作台 ${icon('arrow')}</button></form>
+    <a class="back" href="#/">← 返回首页</a>
+  </section>`
+  const form=app.querySelector('form')
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const button=form.querySelector('button')
+    button.disabled=true
+    form.querySelector('[role=alert]').textContent='正在验证…'
+    try {
+      await login(form.elements.email.value.trim(),form.elements.password.value)
+      if (form.isConnected) writer(app,icon)
+    } catch(error) {
+      form.querySelector('[role=alert]').textContent=error.message
+    } finally {button.disabled=false}
+  }
+}
+
 export function writer(app,icon) {
+  if(!signedIn()) return signIn(app,icon)
   app.innerHTML = `<div class="page editor">
-    <h1>作者工作台</h1>
-    <p class="muted">草稿仅保存在当前浏览器。公开发布需要仓库写入权限。</p>
+    <div class="row"><h1>作者工作台</h1><button id="exit">退出登录</button></div>
+    <details><summary>修改密码</summary><form id="passwordForm" class="row"><input type="password" name="password" autocomplete="new-password" aria-label="新密码" minlength="12" placeholder="新密码，至少 12 位" required>
+    <input type="password" name="repeat" autocomplete="new-password" aria-label="再次输入密码" placeholder="再次输入密码" required>
+    <button class="primary">保存新密码</button></form></details>
+    <p class="muted">草稿自动保存在本机，发布后所有人可见。刷新页面后需要重新登录。</p>
     <div class="row draft-tools">
       <button id="upload">${icon('up')}导入文章</button>
       <input type="file" accept=".md,.markdown,.txt" hidden id="file">
       <button id="reset">新建草稿</button>
+      <select id="manage" aria-label="编辑已发布文章"><option value="">编辑已发布文章</option>${articles.map(p=>`<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select>
       <span id="status" role="status"></span>
     </div>
     <form id="draft">
@@ -31,17 +60,36 @@ export function writer(app,icon) {
       <div class="row modes"><button type="button" id="edit" aria-pressed="true">编辑</button><button type="button" id="preview" aria-pressed="false">预览</button><small id="count"></small></div>
       <textarea name="body" aria-label="文章正文" placeholder="从这里开始写作，支持 Markdown 排版。也可以导入 UTF-8 编码的 .md 或 .txt 文件。" required></textarea>
       <div id="render" class="prose" hidden></div>
-      <div class="row exports"><button type="button" id="backup">${icon('down')}导出 Markdown</button><button class="primary">导出发布文件</button></div>
+      <div class="row exports"><button type="button" id="backup">${icon('down')}导出 Markdown</button><button type="button" id="deletePost" hidden>删除文章</button><button id="publish" class="primary">发布文章</button></div>
     </form>
-    <details><summary>如何公开发布？</summary><p>导出发布文件会把当前草稿加入已加载的文章合集。先核对仓库最新版本，确保没有遗漏其他改动，再由仓库所有者将 articles.json 替换到 <a href="https://github.com/tanjunming111/sumweb/upload/main/docs" target="_blank" rel="noopener noreferrer">GitHub 的 docs 目录</a>并提交。导出本身不会更新网站。</p></details>
+
   </div>`
   const $ = selector => app.querySelector(selector)
   const form = $('#draft')
   const fields = form.elements
   const empty = {title:'',body:'',summary:'',category:categories[0],date:today(),cover:'type'}
-  let draftId
+  $('#exit').onclick=async ()=>{
+    const pending=logout()
+    signIn(app,icon)
+    try {await pending} catch {notify('本机已退出，远程会话注销未确认')}
+  }
+  $('#passwordForm').onsubmit=async e=>{
+    e.preventDefault()
+    const account=e.currentTarget
+    if(account.elements.password.value!==account.elements.repeat.value) return notify('两次输入不一致')
+    const button=account.querySelector('button')
+    button.disabled=true
+    try {
+      await changePassword(account.elements.password.value)
+      account.reset()
+      account.closest('details').open=false
+      notify('密码已更新，请妥善保存新密码')
+    } catch(err) { notify(err.message) }
+    finally {button.disabled=false}
+  }
+  let draftId, revision
   function values() {
-    return {...Object.fromEntries(new FormData(form)),id:draftId}
+    return {...Object.fromEntries(new FormData(form)),id:draftId,revision}
   }
   function changed() {
     $('#count').textContent = fields.body.value.trim().length+' 字'
@@ -50,6 +98,9 @@ export function writer(app,icon) {
   }
   function fill(draft) {
     draftId = draft.id || crypto.randomUUID()
+    revision = draft.revision
+    $('#deletePost').hidden=!revision
+    $('#publish').textContent=revision?'更新文章':'发布文章'
     for (const key of Object.keys(empty)) fields[key].value = draft[key] ?? empty[key]
     mode(false)
     changed()
@@ -62,6 +113,11 @@ export function writer(app,icon) {
     if (preview) $('#render').innerHTML = `<h1>${esc(fields.title.value || '无标题')}</h1>${markdown(fields.body.value)}`
   }
   const replace = () => !(fields.title.value || fields.body.value || fields.summary.value) || confirm('这会覆盖当前草稿。已导出需要保留的内容吗？')
+  $('#manage').onchange=e=>{
+    const existing=articles.find(p=>p.id===e.target.value)
+    e.target.value=''
+    if (existing && replace()) fill(existing)
+  }
   form.oninput = changed
   $('#reset').onclick = ()=> {if (replace()) fill(empty)}
   $('#upload').onclick = ()=> $('#file').click()
@@ -87,17 +143,34 @@ export function writer(app,icon) {
     download((title||'草稿')+'.md','# '+title+'\n\n'+body)
   }
   fields.body.oninvalid = ()=> mode(false)
-  form.onsubmit = e=>{
+  form.onsubmit = async e=>{
     e.preventDefault()
     const post = values()
     post.title = post.title.trim()
     post.body = post.body.trim()
     if(!post.title || !post.body) return notify('请填写标题和正文')
     post.summary = post.summary.trim() || post.body.replace(/\s+/g,' ').slice(0,70)
-    const collection = [post,...articles.filter(p=>p.id!==post.id)]
-    download('articles.json',JSON.stringify(collection,null,2)+'\n')
-    $('details').open = true
-    notify('已导出文章合集，提交到仓库后才会公开')
+    if (!confirm(revision?'确认更新这篇公开文章？':'确认公开发布这篇文章？')) return
+    await submit(post,false)
+  }
+  $('#deletePost').onclick=async ()=>{
+    if(!revision || !confirm('永久删除这篇文章及全部评论和点赞？此操作无法撤销。')) return
+    await submit(values(),true)
+  }
+  async function submit(post,remove) {
+    const buttons=app.querySelectorAll('button,input,select,textarea')
+    buttons.forEach(b=>b.disabled=true)
+    try {
+      const result=await writePost(post,remove)
+      if(form.isConnected) {
+        save('draft',null)
+        location.hash=remove?'#/':'#/post/'+result.id
+      }
+      notify(remove?'文章已删除':'文章已发布')
+    } catch(err) {
+      notify(err.message)
+      if(!signedIn() && form.isConnected) signIn(app,icon)
+    } finally {buttons.forEach(b=>b.disabled=false)}
   }
   fill(read('draft',empty))
 }
