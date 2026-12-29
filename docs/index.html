@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="山间来信，写下旅途、阅读和日常生活里的片刻。">
+  <meta name="color-scheme" content="light dark">
+  <title>山间来信</title>
+  <link rel="icon" href="assets/peak.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/marked.js" defer></script>
+  <script src="vendor/purify.js" defer></script>
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap top">
+      <a class="brand" href="#/"><img src="assets/peak.svg" alt="">山间来信</a>
+      <nav aria-label="主导航">
+        <a href="#/">首页</a><a href="#/archive">归档</a><a href="#/about">关于</a>
+      </nav>
+      <div class="tools">
+        <button id="search" aria-label="搜索文章" title="搜索文章 (Ctrl + K)"></button>
+        <button id="theme"></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap" id="app"><noscript>请打开 JavaScript 以阅读文章。</noscript></main>
+  <footer class="wrap"><span>© 2026 山间来信</span><a href="#/write">作者工作台</a></footer>
+  <dialog id="finder" aria-label="搜索文章">
+    <div class="row"><input type="search" aria-label="搜索文章" placeholder="搜索标题、正文或分类…" maxlength="100"><button aria-label="关闭搜索"></button></div>
+    <div id="results"></div>
+  </dialog>
+  <div id="notice" role="status"></div>
+</body>
+</html>

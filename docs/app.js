@@ -1,0 +1,227 @@
+import { articles, loadArticles, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js'
+import { writer } from './writer.js'
+
+const $ = selector => document.querySelector(selector)
+const app = $('#app')
+const paths = {
+  search:'<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
+  moon:'<path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+  arrow:'<path d="M3 12h17m-6-6 6 6-6 6"/>',
+  heart:'<path d="M20.8 5.8a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8l8.8 8 8.8-8a5.5 5.5 0 0 0 0-7.8Z"/>',
+  comment:'<path d="M21 11.5a9 8.5 0 0 1-9 8.5 10 10 0 0 1-4-.8L3 21l1.5-4.8A8 8 0 0 1 3 11.5a9 8.5 0 0 1 18 0Z"/>',
+  close:'<path d="M6 6l12 12M18 6 6 18"/>',
+  feather:'<path d="M3 21 16 8M6 18v-5L15 4a4 4 0 1 1 5 6l-3 3h-4l2 2-3 3Z"/>',
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/>',
+  list:'<path d="M8 5h13M8 12h13M8 19h13M3 5h.7M3 12h.7M3 19h.7"/>',
+  up:'<path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/>',
+  down:'<path d="M12 3v13m-5-5 5 5 5-5M4 16v4h16v-4"/>'
+}
+const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24">${paths[name]}</svg>`
+const url = post => '#/post/' + post.id
+const link = post => `<a class="hit" href="${url(post)}">${esc(post.title)}</a>`
+const cover = post => `<img src="assets/${post.cover}.webp" alt="">`
+const meta = post => `<div class="meta"><span>${esc(post.category)}</span><time datetime="${post.date}">${prettyDate(post.date)}</time></div>`
+let filter = '全部'
+let layout = read('view','grid')
+let featured
+
+function heart(post, detail = false) {
+  const { liked } = reactions(post.id)
+  return `<button data-like="${post.id}" aria-label="${liked?'取消点赞':'点赞'}" aria-pressed="${liked}">${icon('heart')}${detail?(liked?'已点赞':'点赞'):''} ${Number(liked)}</button>`
+}
+
+function card(post) {
+  return `<article class="card">
+    <div class="thumb">${cover(post)}</div>
+    <div class="info">${meta(post)}<h3>${link(post)}</h3>
+      <p>${esc(post.summary)}</p>
+      <div class="actions">${heart(post)}
+        <a href="${url(post)}/comments" aria-label="查看评论">${icon('comment')} ${reactions(post.id).comments.length}</a>
+      </div>
+    </div>
+  </article>`
+}
+
+function showCards() {
+  const items = articles.filter(p => filter === '全部' ? p !== featured : p.category === filter)
+  $('#cards').className = layout
+  $('#cards').innerHTML = items.map(card).join('') || '<p class="muted">这个分类还没有文章。</p>'
+  document.querySelectorAll('[data-filter],[data-layout]').forEach(b => {
+    b.setAttribute('aria-pressed', b.dataset.filter === filter || b.dataset.layout === layout)
+  })
+}
+
+function home() {
+  featured = articles.find(p => p.id === 'mountain') ?? articles[0]
+  if (!featured) { app.innerHTML = '<p>还没有文章。</p>'; return }
+  app.innerHTML = `<section class="hero">
+    <div class="eyebrow">${icon('feather')}精选文章</div>
+    <h1>${link(featured)}</h1><p>${esc(featured.summary)}</p>
+    <a class="primary" href="${url(featured)}">阅读全文 ${icon('arrow')}</a>
+  </section>
+  <section class="catalogue">
+    <div class="bar"><h2>最新文章</h2>
+      <div class="filters">${['全部',...categories].map(c=>`<button data-filter="${c}">${c}</button>`).join('')}</div>
+      <div class="layouts">
+        <button data-layout="grid" aria-label="网格视图">${icon('grid')}</button>
+        <button data-layout="list" aria-label="列表视图">${icon('list')}</button>
+      </div>
+    </div>
+    <div id="cards"></div>
+  </section>`
+  showCards()
+}
+
+function interactions(post) {
+  const { comments } = reactions(post.id)
+  $('#interactions').innerHTML = `<div class="actions">
+    ${heart(post,true)}
+    <a href="${url(post)}/comments">${icon('comment')} 评论 ${comments.length}</a>
+  </div>
+  <section id="comments">
+    <h2>评论 <small>${comments.length}</small></h2>
+    <p class="muted">当前为体验版，点赞和评论仅保存在此浏览器，其他读者不可见。</p>
+    <form><textarea name="body" aria-label="评论内容" placeholder="写下你的想法…" maxlength="1000" required></textarea>
+    <div class="row"><input name="nickname" placeholder="昵称（选填）" aria-label="昵称" maxlength="24">
+    <button class="primary">保存评论</button></div></form>
+    ${comments.map((c,i) => `<div class="comment"><div class="row"><strong>${esc(c.name)}</strong><small>${esc(c.time)}</small><button data-remove="${i}">删除</button></div><p>${esc(c.body)}</p></div>`).join('')}
+  </section>`
+  const form = $('#comments form')
+  form.onsubmit = e => {
+    e.preventDefault()
+    const body = form.elements.body.value.trim()
+    if (!body) return notify('请先写下评论')
+    const state = reactions(post.id)
+    state.comments.unshift({name:form.elements.nickname.value.trim() || '匿名读者', body, time:new Date().toLocaleString('zh-CN')})
+    if (!save('article:'+post.id,state)) return notify('无法保存，请检查浏览器存储空间')
+    interactions(post)
+    notify('评论已保存在此浏览器')
+  }
+  $('#comments').onclick = e => {
+    const button = e.target.closest('[data-remove]')
+    if (!button || !confirm('删除这条本地评论？')) return
+    const state = reactions(post.id)
+    state.comments.splice(Number(button.dataset.remove),1)
+    if (save('article:'+post.id,state)) interactions(post)
+    else notify('删除失败，请检查浏览器存储设置')
+  }
+}
+
+function detail(post) {
+  app.innerHTML = `<article class="page reading">
+    <a class="back" href="#/">← 返回首页</a>
+    ${meta(post)}<h1>${esc(post.title)}</h1>
+    <div class="banner">${cover(post)}</div>
+    <div class="prose">${markdown(post.body)}</div>
+    <div id="interactions"></div>
+  </article>`
+  interactions(post)
+}
+
+function archive() {
+  let year
+  app.innerHTML = `<div class="page"><h1>文章归档</h1>
+    ${articles.map(p => {
+      const heading = year !== p.date.slice(0,4)
+      year = p.date.slice(0,4)
+      return `${heading?`<h2 class="year">${year}</h2>`:''}
+        <div class="archive-row"><time>${p.date.slice(5)}</time>${link(p)}<small>${esc(p.category)}</small></div>`
+    }).join('')}</div>`
+}
+
+function about() {
+  app.innerHTML = `<div class="page"><h1>关于山间来信</h1>
+    <div class="banner"><img src="assets/mountain.webp" alt="山雾中的一座红顶小屋"></div>
+    <div class="prose"><p>你好，欢迎来读信。</p>
+    <p>这里收着旅途中的见闻、书页边的笔记，还有散步时冒出来的念头。把它们写下来，寄给偶然路过这里的你。</p>
+    <p>如果是第一次来，可以从<a href="#/archive">归档</a>挑一篇慢慢读。</p>
+    </div><p class="muted">网站正在试运行，现有文章为示例，互动记录仅保存在本机。</p></div>`
+}
+
+const finder = $('#finder')
+function search() {
+  const term = $('#finder input').value.trim().toLowerCase()
+  const items = articles.filter(p => [p.title,p.summary,p.body,p.category].some(s=>s.toLowerCase().includes(term)))
+  $('#results').innerHTML = items.map(p => `<a href="${url(p)}"><span>${esc(p.title)}</span><small>${p.category}</small></a>`).join('') || '<p class="muted">没有找到相关文章，换个词试试。</p>'
+}
+function openSearch() {
+  $('#finder input').value = ''
+  search()
+  finder.showModal()
+  $('#finder input').focus()
+}
+$('#search').innerHTML = icon('search')
+$('#search').onclick = openSearch
+$('#finder input').oninput = search
+$('#finder button').innerHTML = icon('close')
+finder.onclick = e => {
+  if (e.target === finder || e.target.closest('a,button')) finder.close()
+}
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k'){
+    e.preventDefault()
+    openSearch()
+  }
+})
+function theme(dark) {
+  document.documentElement.classList.toggle('dark',dark)
+  const toggle = $('#theme')
+  toggle.innerHTML = icon(dark?'sun':'moon')
+  toggle.title = dark?'切换到浅色':'切换到深色'
+  toggle.setAttribute('aria-label',toggle.title)
+}
+theme(read('dark',false))
+$('#theme').onclick = () => {
+  const dark = !document.documentElement.classList.contains('dark')
+  theme(dark)
+  save('dark',dark)
+}
+app.addEventListener('click',e=>{
+  const button = e.target.closest('button')
+  if (!button) return
+  const {like,filter:category,layout:view} = button.dataset
+  if (like) {
+    const post = articles.find(p=>p.id===like)
+    const state = reactions(like)
+    state.liked = !state.liked
+    if (!save('article:'+like,state)) return notify('请允许浏览器保存数据')
+    button.outerHTML = heart(post,!!$('#interactions'))
+    notify(state.liked?'点赞已保存在此浏览器':'已取消点赞')
+  }
+  if (category || view) {
+    if(category) filter=category
+    if(view) {layout=view; save('view',view)}
+    showCards()
+  }
+})
+function route() {
+  const [,page='',id,part] = location.hash.split('/')
+  const post = page==='post' && articles.find(p=>p.id===id)
+  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台'})[page]
+  document.title = title ? title+' · 山间来信' : '山间来信'
+  document.querySelectorAll('nav a').forEach(a=>{
+    if (a.hash==='#/'+page) a.setAttribute('aria-current','page')
+    else a.removeAttribute('aria-current')
+  })
+  if (finder.open) finder.close()
+  if (page==='write') writer(app,icon)
+  else if (page==='archive') archive()
+  else if (page==='about') about()
+  else if (post && app.dataset.post!==id) detail(post)
+  else if (!page) home()
+  else if (!post) app.innerHTML='<div class="page"><h1>未找到文章</h1><a href="#/">返回首页</a></div>'
+  app.dataset.post = post ? id : ''
+  if (part==='comments' && post) {
+    $('#comments').scrollIntoView()
+    $('#comments textarea').focus({preventScroll:true})
+  } else window.scrollTo(0,0)
+}
+try {
+  await loadArticles()
+  route()
+  window.addEventListener('hashchange',route)
+} catch(error) {
+  console.error(error)
+  app.innerHTML='<div class="page">暂时无法打开文章，请刷新重试。</div>'
+}
