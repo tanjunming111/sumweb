@@ -67,10 +67,32 @@ alter table journal_private.comments enable row level security;
 revoke all on journal_private.likes,journal_private.comments from public,anon,authenticated;
 
 -- Visitor tokens are 32 random bytes encoded as hex. Anonymous users only receive aggregates and their own flags.
+-- Leave pre-existing likes undated. Only future likes get a timestamp.
+alter table journal_private.likes add column created_at timestamptz;
+alter table journal_private.likes alter column created_at set default now();
+alter table journal_private.likes add column id uuid not null default gen_random_uuid();
+create index likes_feed on journal_private.likes (created_at desc nulls last,id desc);
+create index comments_feed on journal_private.comments (created_at desc,id desc);
+
+-- Existing interactions are history. Only new reader activity is unread.
+alter table journal_private.likes add column seen boolean not null default true;
+alter table journal_private.likes alter column seen set default false;
+alter table journal_private.comments
+  add column seen boolean not null default true,
+  add column by_author boolean not null default false,
+  add column parent_id uuid references journal_private.comments(id) on delete set null,
+  add column thread_id uuid;
+alter table journal_private.comments alter column seen set default false;
+create index likes_unread on journal_private.likes(id) where not seen;
+create index comments_unread on journal_private.comments(id) where not seen;
+create index comments_parent on journal_private.comments(parent_id);
+create index comments_thread on journal_private.comments(post_id,(coalesce(thread_id,id)),created_at);
+
 create function journal_private.react(action text, token text, article text, nick text, message text, target uuid, skip_rows int)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   who bytea;
+  thread uuid;
   admin boolean := false;
   counts jsonb;
   entries jsonb;
@@ -78,19 +100,25 @@ begin
   if token is null or token !~ '^[0-9a-f]{64}$' then raise exception 'invalid reader'; end if;
   who := sha256(convert_to(token,'UTF8'));
   if auth.uid() is not null then admin := journal_private.is_author(); end if;
-  if action is null or action not in ('stats','read','like','unlike','comment','remove') then raise exception 'invalid action'; end if;
+  if action is null or action not in ('stats','read','like','unlike','comment','reply','remove') then raise exception 'invalid action'; end if;
   if action <> 'stats' and not exists(select 1 from public.posts where id=article) then raise exception 'missing article'; end if;
   if action='like' then
-    insert into journal_private.likes(post_id,reader) values(article,who) on conflict do nothing;
+    insert into journal_private.likes(post_id,reader,seen) values(article,who,admin) on conflict do nothing;
   elsif action='unlike' then
     delete from journal_private.likes where post_id=article and reader=who;
-  elsif action='comment' then
+  elsif action in ('comment','reply') then
     perform pg_advisory_xact_lock(63219,9);
-    if exists(select 1 from journal_private.comments where reader=who and created_at>now()-interval '12 seconds')
-      or (select count(*) from journal_private.comments where created_at>now()-interval '1 minute') >= 40
+    if not admin and (exists(select 1 from journal_private.comments where reader=who and created_at>now()-interval '12 seconds')
+      or (select count(*) from journal_private.comments where created_at>now()-interval '1 minute') >= 40)
       then raise exception 'comment rate limit'; end if;
-    insert into journal_private.comments(post_id,reader,nickname,body)
-      values(article,who,coalesce(nullif(btrim(nick),''),'匿名读者'),btrim(message));
+    if action='reply' then
+      select coalesce(c.thread_id,c.id) into thread from journal_private.comments c
+        where c.id=target and c.post_id=article for key share;
+      if not found then raise exception 'comment unavailable'; end if;
+    end if;
+    insert into journal_private.comments(post_id,reader,nickname,body,parent_id,thread_id,by_author,seen)
+      values(article,who,case when admin then '站长' else coalesce(nullif(btrim(nick),''),'匿名读者') end,
+        btrim(message),case when action='reply' then target end,thread,admin,admin);
   elsif action='remove' then
     delete from journal_private.comments where id=target and post_id=article and (admin or reader=who);
     if not found then raise exception 'comment unavailable'; end if;
@@ -100,12 +128,22 @@ begin
     'liked',exists(select 1 from journal_private.likes l where l.post_id=p.id and l.reader=who),
     'count',(select count(*) from journal_private.comments c where c.post_id=p.id)
   )), '{}'::jsonb) into counts from public.posts p where action='stats' or p.id=article;
-  if action in ('read','comment','remove') then
-    select coalesce(jsonb_agg(to_jsonb(c) order by c.created_at desc,c.id), '[]'::jsonb) into entries from (
-      select id,nickname,body,created_at,(admin or reader=who) as removable
-      from journal_private.comments where post_id=article order by created_at desc,id
+  if action in ('read','comment','reply','remove') then
+    -- A page contains complete conversations. Latest activity brings a thread to the top.
+    with threads as (
+      select coalesce(thread_id,id) as root, max(created_at) as recent
+      from journal_private.comments where post_id=article
+      group by 1 order by recent desc,root desc
       limit 50 offset greatest(0,least(skip_rows,1000000))
-    ) c;
+    )
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id',c.id,'nickname',c.nickname,'body',c.body,'created_at',c.created_at,
+      'removable',admin or c.reader=who,'by_author',c.by_author,
+      'thread_id',c.thread_id,'parent_id',c.parent_id,'reply_to',parent.nickname
+    ) order by t.recent desc,t.root desc,c.thread_id is not null,c.created_at,c.id),'[]'::jsonb)
+    into entries
+    from threads t join journal_private.comments c on coalesce(c.thread_id,c.id)=t.root and c.post_id=article
+    left join journal_private.comments parent on parent.id=c.parent_id and parent.post_id=c.post_id;
   end if;
   return jsonb_build_object('stats',counts,'comments',entries);
 end $$;
@@ -119,13 +157,6 @@ $$;
 revoke all on function public.react from public,anon,authenticated;
 grant execute on function public.react to anon,authenticated;
 
--- Leave pre-existing likes undated. Only future likes get a timestamp.
-alter table journal_private.likes add column created_at timestamptz;
-alter table journal_private.likes alter column created_at set default now();
-alter table journal_private.likes add column id uuid not null default gen_random_uuid();
-create index likes_feed on journal_private.likes (created_at desc nulls last,id desc);
-create index comments_feed on journal_private.comments (created_at desc,id desc);
-
 create function journal_private.author_messages(kind text, before_time timestamptz, before_id uuid)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare
@@ -137,7 +168,7 @@ begin
   if kind='likes' then
     select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc nulls last,t.id desc),'[]'::jsonb)
     into entries from (
-      select l.id,l.created_at,l.post_id,p.title,p.cover
+      select l.id,not l.seen as unread,l.created_at,l.post_id,p.title,p.cover
       from journal_private.likes l join public.posts p on p.id=l.post_id
       where before_id is null or
         (coalesce(l.created_at,'-infinity'::timestamptz),l.id)
@@ -147,16 +178,19 @@ begin
   elsif kind='comments' then
     select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc,t.id desc),'[]'::jsonb)
     into entries from (
-      select c.id,c.created_at,c.post_id,p.title,p.cover,c.nickname,c.body
+      select c.id,not c.seen as unread,c.created_at,c.post_id,p.title,p.cover,c.nickname,c.body,
+        c.thread_id,parent.nickname as reply_to,
+        exists(select 1 from journal_private.comments r where r.parent_id=c.id and r.by_author) as replied
       from journal_private.comments c join public.posts p on p.id=c.post_id
-      where before_id is null or (c.created_at,c.id)<(before_time,before_id)
+      left join journal_private.comments parent on parent.id=c.parent_id
+      where not c.by_author and (before_id is null or (c.created_at,c.id)<(before_time,before_id))
       order by c.created_at desc,c.id desc limit 21
     ) t;
   else raise exception 'unknown feed';
   end if;
   return jsonb_build_object('entries',entries,
     'likes',(select count(*) from journal_private.likes),
-    'comments',(select count(*) from journal_private.comments));
+    'comments',(select count(*) from journal_private.comments where not by_author));
 end $$;
 revoke all on function journal_private.author_messages from public,anon;
 grant execute on function journal_private.author_messages to authenticated;
@@ -201,4 +235,28 @@ begin
 end $$;
 revoke all on function public.manage_posts from public,anon;
 grant execute on function public.manage_posts to authenticated;
+-- This site has one owner. Store read state on the interaction itself.
+create function journal_private.inbox_status(kind text, seen_ids uuid[], mark_all boolean)
+returns jsonb language plpgsql security definer set search_path='' as $$
+begin
+  if not journal_private.is_author() then
+    raise insufficient_privilege using message='author required';
+  end if;
+  if mark_all or (kind='likes' and cardinality(seen_ids)>0) then
+    update journal_private.likes set seen=true where not seen and (mark_all or id=any(seen_ids));
+  end if;
+  if mark_all or (kind='comments' and cardinality(seen_ids)>0) then
+    update journal_private.comments set seen=true where not seen and (mark_all or id=any(seen_ids));
+  end if;
+  return jsonb_build_object('likes',(select count(*) from journal_private.likes where not seen),
+    'comments',(select count(*) from journal_private.comments where not seen));
+end $$;
+revoke all on function journal_private.inbox_status from public,anon;
+grant execute on function journal_private.inbox_status to authenticated;
+create function public.inbox_status(kind text default null,seen_ids uuid[] default '{}',mark_all boolean default false)
+returns jsonb language sql security invoker set search_path='' as $$
+  select journal_private.inbox_status(kind,seen_ids,mark_all)
+$$;
+revoke all on function public.inbox_status from public,anon;
+grant execute on function public.inbox_status to authenticated;
 notify pgrst,'reload schema';

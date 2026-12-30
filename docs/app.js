@@ -1,5 +1,6 @@
-import { articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=4'
-import { writer } from './writer.js?v=4'
+import { openReply, replyContext } from './replies.js?v=5'
+import { signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=5'
+import { writer } from './writer.js?v=5'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
@@ -99,7 +100,7 @@ function interactions(post) {
     <h2>评论 <small></small></h2>
     <p class="muted">留言会公开显示。使用同一浏览器可撤回自己的评论。</p>
     <form><textarea name="body" aria-label="评论内容" placeholder="写下你的想法…" maxlength="1000" required></textarea>
-    <div class="row"><input name="nickname" placeholder="昵称（选填）" aria-label="昵称" maxlength="24">
+    <div class="row">${signedIn()?'<small>以站长身份留言</small>':'<input name="nickname" placeholder="昵称（选填）" aria-label="昵称" maxlength="24">'}
     <button class="primary">发表评论</button></div></form>
     <div id="entries" aria-live="polite">正在读取评论…</div>
     <button id="more" hidden>加载更多评论</button>
@@ -108,42 +109,87 @@ function interactions(post) {
   const entries=$('#entries')
   const more=$('#more')
   let busy=false
+  const loaded=new Map()
+  function setBusy(value) {
+    if(value && busy) return false
+    busy=value
+    form.querySelector('button').disabled=more.disabled=value
+    return true
+  }
+  function comment(c) {
+    return `<article data-comment="${c.id}" class="comment${c.thread_id?' is-reply':''}">
+      <div class="comment-meta">
+        <strong>${esc(c.nickname)}</strong>${c.by_author?'<span class="owner-tag">作者</span>':''}
+        ${replyContext(c)}
+        <small>${new Date(c.created_at).toLocaleString('zh-CN')}</small>
+      </div>
+      <p>${esc(c.body)}</p>
+      <div class="comment-tools"><button data-reply>回复</button>${c.removable?'<button data-remove>删除</button>':''}</div>
+    </article>`
+  }
+  function render(items,append=false) {
+    if(!append) loaded.clear()
+    const fresh=items.filter(c=>!loaded.has(c.id))
+    for(const item of fresh) loaded.set(item.id,item)
+    if(!append) entries.replaceChildren()
+    entries.insertAdjacentHTML('beforeend',fresh.map(comment).join(''))
+    if(!loaded.size) entries.innerHTML='<p class="muted">暂无评论，欢迎留下第一条。</p>'
+    const {count}=reactions(post.id)
+    area.querySelector('small').textContent=count
+    more.hidden=loaded.size>=count || !items.length
+    updateCounts()
+  }
   async function refresh(action,options={},append=false) {
-    if(busy) return
-    busy=true
-    form.querySelector('button').disabled=more.disabled=true
+    if(!setBusy(true)) return
     try {
       const items=await react(action,post.id,options)
       if(!area.isConnected) return
-      const html=items.map(c=>`<div class="comment"><div class="row"><strong>${esc(c.nickname)}</strong><small>${new Date(c.created_at).toLocaleString('zh-CN')}</small>${c.removable?`<button data-remove="${c.id}">删除</button>`:''}</div><p>${esc(c.body)}</p></div>`).join('')
-      if (append) entries.insertAdjacentHTML('beforeend',html)
-      else entries.innerHTML=html || '<p class="muted">暂无评论，欢迎留下第一条。</p>'
+      render(items,append)
       if(action==='comment') form.elements.body.value=''
-      const {count}=reactions(post.id)
-      area.querySelector('small').textContent=count
-      more.hidden=entries.querySelectorAll('.comment').length>=count
-      updateCounts()
     } catch(err) {
       if(!area.isConnected) return
       notify(err.message)
       if(action==='read' && !append) entries.innerHTML='<button id="retry">读取失败，点击重试</button>'
-    } finally {
-      busy=false
-      form.querySelector('button').disabled=more.disabled=false
-    }
+    } finally { setBusy(false) }
+  }
+  const leaveReply=()=>{
+    const draft=entries.querySelector('.reply-form')
+    if(!draft) return true
+    if(draft.elements.body.value && !confirm('放弃正在编辑的回复？')) return false
+    draft.remove()
+    return true
   }
   form.onsubmit=e=>{
     e.preventDefault()
     const message=form.elements.body.value.trim()
     if(!message) return notify('请先写下评论')
-    refresh('comment',{message,nick:form.elements.nickname.value.trim()})
+    if(!busy && leaveReply()) refresh('comment',{message,nick:form.elements.nickname?.value.trim() || ''})
   }
   entries.onclick=e=>{
+    if(busy) return
     if(e.target.closest('#retry')) return refresh('read')
-    const button=e.target.closest('[data-remove]')
-    if(button && confirm('删除这条公开评论？')) refresh('remove',{target:button.dataset.remove})
+    const row=e.target.closest('[data-comment]')
+    if(!row) return
+    const c=loaded.get(row.dataset.comment)
+    if(e.target.closest('[data-reply]')) {
+      if(!row.querySelector('.reply-form') && !leaveReply()) return
+      openReply({
+        host:row,article:post.id,target:c.id,name:c.nickname,nickname:form.elements.nickname?.value,
+        busy:setBusy,sent:items=>{
+          const reply=items.filter(i=>i.parent_id===c.id && i.removable).at(-1)
+          render(items)
+          if(reply) entries.querySelector(`[data-comment="${reply.id}"]`)?.scrollIntoView({block:'nearest'})
+        }
+      })
+    }
+    if(e.target.closest('[data-remove]') && confirm('删除这条评论？其他人的回复将保留。') && leaveReply()) {
+      refresh('remove',{target:c.id})
+    }
   }
-  more.onclick=()=>refresh('read',{skip_rows:entries.querySelectorAll('.comment').length},true)
+  more.onclick=()=>{
+    const threads=new Set([...loaded.values()].map(c=>c.thread_id||c.id))
+    refresh('read',{skip_rows:threads.size},true)
+  }
   refresh('read')
 }
 

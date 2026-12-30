@@ -89,7 +89,7 @@ footer{border-top:1px solid var(--line);justify-content:space-between;color:var(
 .year{margin:40px 0 10px}
 .archive-row{gap:22px;padding:18px 0;border-bottom:1px solid var(--line);font-size:17px}
 .archive-row time{font-size:14px;color:var(--muted)}
-.archive-row small,.comment button,#status,#count{margin-left:auto;flex:none}
+.archive-row small,#status,#count{margin-left:auto;flex:none}
 #interactions .actions{margin:30px 0;font-size:15px}
 #interactions .actions>*{border:1px solid var(--line);border-radius:24px;padding:6px 18px}
 #comments{border-top:1px solid var(--line);padding-top:32px;scroll-margin-top:20px}
@@ -101,7 +101,31 @@ textarea{width:100%;resize:vertical;min-height:128px;line-height:1.8}
 #comments .row{justify-content:space-between;margin:8px 0 25px}
 .comment{padding:15px 0;border-top:1px solid var(--line)}
 .comment p{white-space:pre-wrap}
-.comment button{color:var(--muted);font-size:14px}
+.comment-meta,.comment-tools,.reply-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.comment-meta small{font-size:13px;color:var(--muted);margin-left:auto}
+.comment p{margin:9px 0 5px;line-height:1.8}
+.comment-tools button{padding:4px 0;font-size:14px;color:var(--blue)}
+.comment-tools [data-remove]{color:var(--muted);margin-left:8px}
+.comment.is-reply{margin-left:26px;border-left:2px solid var(--line);border-top:0;padding:10px 0 10px 18px}
+.comment.is-reply+.comment:not(.is-reply){margin-top:18px}
+.owner-tag{font-size:12px;color:var(--blue);background:var(--soft);border-radius:5px;padding:1px 7px}
+.reply-to{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.reply-to b{font-weight:500;color:var(--blue)}
+.reply-form{margin:12px 0 6px;background:var(--soft);padding:15px;border-radius:12px}
+.reply-form label{display:block;color:var(--text);font-size:14px;overflow-wrap:anywhere}
+.reply-form textarea{display:block;margin:8px 0 12px;min-height:88px;font-size:16px}
+.reply-controls{justify-content:flex-end;font-size:14px}
+.reply-controls input,.reply-controls small{margin-right:auto}
+.reply-controls input{flex:1 1 135px;max-width:240px;padding:7px 10px}
+.reply-controls .primary{height:38px;padding-inline:16px}
+@media(max-width:560px){
+ .comment.is-reply{margin-left:10px;padding-left:12px}
+ .reply-form{padding:11px}
+ .reply-controls input,.reply-controls small{flex-basis:100%;max-width:none}
+ .comment-meta{gap:6px}
+ .comment-meta small{font-size:12px}
+ .comment-tools button{min-height:34px}
+}
 dialog{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:15px;width:min(90%,560px);max-height:78dvh;margin:12vh auto;padding:22px}
 dialog::backdrop{background:#10203366;backdrop-filter:blur(4px)}
 dialog input{flex:1}

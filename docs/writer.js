@@ -1,4 +1,5 @@
-import { authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=4'
+import { openReply, replyContext } from './replies.js?v=5'
+import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=5'
 
 function today() {
   const d = new Date()
@@ -85,7 +86,7 @@ export function writer(app,icon) {
     </div>
     <div class="studio-tabs">
       <a href="#/write" ${inbox?'':'aria-current="page"'}>${icon('file')}文章管理</a>
-      <a href="#/write/messages/likes" ${inbox?'aria-current="page"':''}>${icon('inbox')}消息中心</a>
+      <a id="inboxLink" href="#/write/messages/likes" ${inbox?'aria-current="page"':''}>${icon('inbox')}消息中心<b class="unread" data-unread="total" hidden></b></a>
       <a id="newPost" class="primary" href="#/write/new">${icon('plus')}${getDraft('draft')?'继续写作':'写文章'}</a>
     </div>
     <section id="panel"></section>
@@ -124,7 +125,9 @@ export function writer(app,icon) {
     finally {button.disabled=false}
   }
   const signOutIfExpired=()=>{ if(!signedIn() && box.isConnected) signIn(app,icon) }
-  if(inbox) return messages($('#panel'),icon,part==='comments'?'comments':'likes',signOutIfExpired)
+  const sync=watchInbox(app.querySelector('.studio'),signOutIfExpired)
+  if(inbox) return messages($('#panel'),icon,part==='comments'?'comments':'likes',signOutIfExpired,sync)
+  sync()
   library($('#panel'),icon,signOutIfExpired)
 }
 
@@ -270,13 +273,53 @@ function confirmBatch(dialog,posts,operation,apply,checkLogin) {
   dialog.showModal()
 }
 
-function messages(panel,icon,kind,checkLogin) {
+function watchInbox(studio,checkLogin) {
+  let sequence=0
+  async function sync(kind=null,ids=[],all=false) {
+    const request=++sequence
+    try {
+      const counts=await inboxStatus(kind,ids,all)
+      if(!studio.isConnected || request!==sequence) return
+      counts.total=counts.likes+counts.comments
+      for(const badge of studio.querySelectorAll('[data-unread]')) {
+        const n=counts[badge.dataset.unread]
+        badge.hidden=n===0
+        badge.textContent=n>99?'99+':String(n)
+        badge.setAttribute('aria-label',n+' 条未读消息')
+      }
+      const markAll=studio.querySelector('#markAll')
+      if(markAll) markAll.hidden=counts.total===0
+      else studio.querySelector('#inboxLink').href='#/write/messages/'+(counts.comments&&!counts.likes?'comments':'likes')
+      if(all) notify('已标记全部消息为已读')
+    } catch(err) {
+      if(!studio.isConnected) return
+      if(!signedIn()) checkLogin()
+      else if(ids.length || all) notify('已读状态未同步，请刷新重试')
+    }
+  }
+  // Only poll counts while the authenticated workspace is visible.
+  function stop() {
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange',poll)
+    window.removeEventListener('hashchange',stop)
+  }
+  function poll() {
+    if(!studio.isConnected || !signedIn()) return stop()
+    if(!document.hidden) sync()
+  }
+  const timer=setInterval(poll,45000)
+  window.addEventListener('hashchange',stop,{once:true})
+  document.addEventListener('visibilitychange',poll)
+  return sync
+}
+
+function messages(panel,icon,kind,checkLogin,sync) {
   const likes=kind==='likes'
   panel.innerHTML=`<div class="mailbox">
     <div class="feed-tools">
-      <a href="#/write/messages/likes" ${likes?'aria-current="page"':''}>${icon('heart')}点赞 <span id="likesCount"></span></a>
-      <a href="#/write/messages/comments" ${likes?'':'aria-current="page"'}>${icon('comment')}评论 <span id="commentsCount"></span></a>
-      <button id="refresh">${icon('refresh')}刷新</button>
+      <a href="#/write/messages/likes" ${likes?'aria-current="page"':''}>${icon('heart')}点赞 <span id="likesCount"></span><b class="unread" data-unread="likes" hidden></b></a>
+      <a href="#/write/messages/comments" ${likes?'':'aria-current="page"'}>${icon('comment')}评论 <span id="commentsCount"></span><b class="unread" data-unread="comments" hidden></b></a>
+      <button id="markAll" hidden>全部已读</button><button id="refresh">${icon('refresh')}刷新</button>
     </div>
     <div class="events"></div><p class="feed-state" role="status"></p>
     <button class="load-more" hidden>加载更多</button>
@@ -293,20 +336,26 @@ function messages(panel,icon,kind,checkLogin) {
     return `<article class="event ${likes?'like-event':''}" data-item="${c.id}" data-post="${c.post_id}">
       <div class="stamp">${icon(likes?'heart':'comment')}</div>
       <div class="event-text">
-        <div class="event-line"><strong>${likes?'匿名读者':esc(c.nickname)}</strong>${likes?'赞了你的文章':'发表了评论'}${date}</div>
+        <div class="event-line"><strong>${likes?'匿名读者':esc(c.nickname)}</strong>${likes?'赞了你的文章':c.thread_id?replyContext(c):'发表了评论'}${date}</div>
         ${likes?'':`<p>${esc(c.body)}</p>`}
         <div class="event-links">
           <a href="#/post/${c.post_id}${likes?'':'/comments'}">《${esc(c.title)}》</a>
-          ${likes?'':`<button class="remove-comment" aria-label="删除评论">${icon('trash')}删除</button>`}
+          ${likes?'':`<button data-reply>${c.replied?'再次回复':'回复'}</button><button class="remove-comment" aria-label="删除评论">${icon('trash')}删除</button>`}
         </div>
       </div>
       <a href="#/write/edit/${c.post_id}" class="quick-edit" title="编辑文章">${icon('feather')}编辑</a>
       <a href="#/post/${c.post_id}" class="event-art" aria-label="阅读《${esc(c.title)}》"><img src="assets/${c.cover}.webp" alt=""></a>
     </article>`
   }
+  function setBusy(value) {
+    if(value && refresh.disabled) return false
+    $('#markAll').disabled=more.disabled=refresh.disabled=value
+    return true
+  }
   async function load(append=false) {
     if(refresh.disabled) return
-    more.disabled=refresh.disabled=true
+    if(!append && [...list.querySelectorAll('.reply-form textarea')].some(el=>el.value) && !confirm('刷新会清空正在输入的回复，继续吗？')) return
+    setBusy(true)
     state.textContent='正在读取消息…'
     try {
       const result=await authorMessages(kind,append?cursor:null)
@@ -317,26 +366,42 @@ function messages(panel,icon,kind,checkLogin) {
       if(!append) list.replaceChildren()
       list.insertAdjacentHTML('beforeend',page.map(entry).join(''))
       cursor=page.at(-1)
+      sync(kind,page.filter(c=>c.unread).map(c=>c.id))
       more.hidden=result.entries.length<=20
       state.textContent=list.children.length?'':likes?'还没有收到点赞':'还没有收到评论'
     } catch(err) {
       if(panel.isConnected) {state.textContent=err.message+'，请点击刷新';checkLogin()}
-    } finally {more.disabled=refresh.disabled=false}
+    } finally {setBusy(false)}
   }
   list.onclick=async e=>{
+    const row=e.target.closest('.event')
+    if(!row || refresh.disabled) return
+    if(e.target.closest('[data-reply]')) {
+      openReply({
+        host:row.querySelector('.event-text'),article:row.dataset.post,target:row.dataset.item,
+        name:row.querySelector('strong').textContent,busy:setBusy,
+        sent:()=>{row.querySelector('[data-reply]').textContent='再次回复'}
+      })
+      return
+    }
     const remove=e.target.closest('.remove-comment')
-    if(!remove || refresh.disabled || !confirm('删除这条公开评论？此操作无法撤销。')) return
-    const row=remove.closest('.event')
-    refresh.disabled=more.disabled=remove.disabled=true
+    if(!remove || !confirm('删除这条公开评论？其他人的回复将保留。')) return
+    setBusy(true)
+    remove.disabled=true
     try {
       await react('remove',row.dataset.post,{target:row.dataset.item})
       if(!panel.isConnected) return
       row.remove()
       $('#commentsCount').textContent=Number($('#commentsCount').textContent)-1
       if(!list.childElementCount && more.hidden) state.textContent='还没有收到评论'
+      sync()
       notify('评论已删除')
     } catch(err){ notify(err.message); checkLogin() }
-    finally {refresh.disabled=more.disabled=remove.disabled=false}
+    finally {setBusy(false);remove.disabled=false}
+  }
+  $('#markAll').onclick=async()=>{
+    if(!setBusy(true)) return
+    try {await sync(null,[],true)} finally {setBusy(false)}
   }
   more.onclick=()=>load(true)
   refresh.onclick=()=>load()

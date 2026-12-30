@@ -36,6 +36,7 @@ async function request(path,{method='GET',data,token,headers={}}={}) {
   const result = await response.text()
   if (!response.ok) {
     if (result.includes('selection changed')) throw new Error('所选文章已在其他地方更改，本次未执行。请刷新后重试。')
+    if (result.includes('comment unavailable')) throw new Error('原评论已被删除，请刷新后重试')
     if (result.includes('comment rate limit')) throw new Error('留言过于频繁，请稍后再试')
     if (result.includes('email_not_confirmed')) throw new Error('请先完成邮箱验证')
     if (result.includes('invalid_credentials')) throw new Error('邮箱或密码不正确')
@@ -163,4 +164,10 @@ export async function managePosts(posts,operation,category) {
   if (operation==='delete') articles=articles.filter(p=>!byId.has(p.id))
   else articles=articles.map(p=>byId.has(p.id)?{...p,...byId.get(p.id)}:p)
   return byId
+}
+
+export async function inboxStatus(kind=null,seenIds=[],markAll=false) {
+  return request('/rest/v1/rpc/inbox_status',{
+    method:'POST',token:await accessToken(),data:{kind,seen_ids:seenIds,mark_all:markAll}
+  })
 }
