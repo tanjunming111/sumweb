@@ -118,4 +118,87 @@ returns jsonb language sql security invoker set search_path = '' as $$
 $$;
 revoke all on function public.react from public,anon,authenticated;
 grant execute on function public.react to anon,authenticated;
+
+-- Leave pre-existing likes undated. Only future likes get a timestamp.
+alter table journal_private.likes add column created_at timestamptz;
+alter table journal_private.likes alter column created_at set default now();
+alter table journal_private.likes add column id uuid not null default gen_random_uuid();
+create index likes_feed on journal_private.likes (created_at desc nulls last,id desc);
+create index comments_feed on journal_private.comments (created_at desc,id desc);
+
+create function journal_private.author_messages(kind text, before_time timestamptz, before_id uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare
+  entries jsonb;
+begin
+  if not journal_private.is_author() then
+    raise insufficient_privilege using message='author required';
+  end if;
+  if kind='likes' then
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc nulls last,t.id desc),'[]'::jsonb)
+    into entries from (
+      select l.id,l.created_at,l.post_id,p.title,p.cover
+      from journal_private.likes l join public.posts p on p.id=l.post_id
+      where before_id is null or
+        (coalesce(l.created_at,'-infinity'::timestamptz),l.id)
+        < (coalesce(before_time,'-infinity'::timestamptz),before_id)
+      order by l.created_at desc nulls last,l.id desc limit 21
+    ) t;
+  elsif kind='comments' then
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc,t.id desc),'[]'::jsonb)
+    into entries from (
+      select c.id,c.created_at,c.post_id,p.title,p.cover,c.nickname,c.body
+      from journal_private.comments c join public.posts p on p.id=c.post_id
+      where before_id is null or (c.created_at,c.id)<(before_time,before_id)
+      order by c.created_at desc,c.id desc limit 21
+    ) t;
+  else raise exception 'unknown feed';
+  end if;
+  return jsonb_build_object('entries',entries,
+    'likes',(select count(*) from journal_private.likes),
+    'comments',(select count(*) from journal_private.comments));
+end $$;
+revoke all on function journal_private.author_messages from public,anon;
+grant execute on function journal_private.author_messages to authenticated;
+
+create function public.author_messages(kind text,before_time timestamptz default null,before_id uuid default null)
+returns jsonb language sql stable security invoker set search_path='' as $$
+  select journal_private.author_messages(kind,before_time,before_id)
+$$;
+revoke all on function public.author_messages from public,anon;
+grant execute on function public.author_messages to authenticated;
+
+-- Check every revision in one transaction. An exception rolls back the entire selection.
+create function public.manage_posts(items jsonb,operation text,new_category text default null)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare
+  changed jsonb;
+begin
+  if not journal_private.is_author() then
+    raise insufficient_privilege using message='author required';
+  end if;
+  if items is null or jsonb_typeof(items)<>'array' or jsonb_array_length(items) not between 1 and 500 then
+    raise exception 'invalid selection';
+  end if;
+  if operation='category' then
+    with result as (
+      update public.posts p set category=new_category,revision=gen_random_uuid()
+      from jsonb_to_recordset(items) as x(id text, revision uuid)
+      where p.id=x.id and p.revision=x.revision
+      returning p.id,p.revision,p.category
+    ) select jsonb_agg(to_jsonb(r)) into changed from result r;
+  elsif operation='delete' then
+    with result as (
+      delete from public.posts p using jsonb_to_recordset(items) as x(id text,revision uuid)
+      where p.id=x.id and p.revision=x.revision returning p.id
+    ) select jsonb_agg(to_jsonb(r)) into changed from result r;
+  else raise exception 'unknown operation';
+  end if;
+  if coalesce(jsonb_array_length(changed),0)<>jsonb_array_length(items) then
+    raise exception 'selection changed';
+  end if;
+  return changed;
+end $$;
+revoke all on function public.manage_posts from public,anon;
+grant execute on function public.manage_posts to authenticated;
 notify pgrst,'reload schema';

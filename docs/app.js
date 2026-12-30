@@ -1,9 +1,14 @@
-import { articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=2'
-import { writer } from './writer.js?v=2'
+import { articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=3'
+import { writer } from './writer.js?v=3'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
 const paths = {
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  inbox:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
+  refresh:'<path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/>',
+  trash:'<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
+  file:'<path d="M14 3H5v18h14V8l-5-5ZM14 3v5h5M9 12h6m-6 4h6"/>',
   search:'<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
   moon:'<path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',

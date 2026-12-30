@@ -35,6 +35,7 @@ async function request(path,{method='GET',data,token,headers={}}={}) {
   }).catch(()=>{throw new Error('网络连接失败，请重试')})
   const result = await response.text()
   if (!response.ok) {
+    if (result.includes('selection changed')) throw new Error('所选文章已在其他地方更改，本次未执行。请刷新后重试。')
     if (result.includes('comment rate limit')) throw new Error('留言过于频繁，请稍后再试')
     if (result.includes('email_not_confirmed')) throw new Error('请先完成邮箱验证')
     if (result.includes('invalid_credentials')) throw new Error('邮箱或密码不正确')
@@ -143,4 +144,23 @@ export function notify(text) {
 }
 export async function changePassword(password) {
   await request('/auth/v1/user',{method:'PUT',token:await accessToken(),data:{password}})
+}
+
+export async function authorMessages(kind, cursor) {
+  return request('/rest/v1/rpc/author_messages',{
+    method:'POST', token:await accessToken(),
+    data:{kind,before_time:cursor?.created_at ?? null,before_id:cursor?.id ?? null}
+  })
+}
+
+export async function managePosts(posts,operation,category) {
+  const items=posts.map(({id,revision})=>({id,revision}))
+  const changes=await request('/rest/v1/rpc/manage_posts',{
+    method:'POST',token:await accessToken(),
+    data:{items,operation,new_category:category ?? null}
+  })
+  const byId=new Map(changes.map(item=>[item.id,item]))
+  if (operation==='delete') articles=articles.filter(p=>!byId.has(p.id))
+  else articles=articles.map(p=>byId.has(p.id)?{...p,...byId.get(p.id)}:p)
+  return byId
 }
