@@ -1,4 +1,4 @@
-import { authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=3'
+import { authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=4'
 
 function today() {
   const d = new Date()
@@ -37,10 +37,18 @@ function signIn(app,icon) {
   }
 }
 
-
-
 const draftKey=id=>id?'edit:'+id:'draft'
-const mobile=()=>matchMedia('(max-width: 820px)').matches
+const listState={query:'',category:'',page:0,selected:new Set()}
+const inMemoryDrafts=new Map()
+function getDraft(key) {
+  return inMemoryDrafts.get(key) ?? read(key,null)
+}
+function storeDraft(key,value) {
+  const ok=save(key,value)
+  if(ok || !value) inMemoryDrafts.delete(key)
+  else inMemoryDrafts.set(key,value)
+  return ok
+}
 
 function migrateDraft() {
   const old=read('draft',null)
@@ -52,7 +60,23 @@ export function writer(app,icon) {
   migrateDraft()
   const [,,section,part]=location.hash.split('/')
   const inbox=section==='messages'
-  const editorLink=section==='edit'
+  if(section==='edit'||section==='new') {
+    const post=section==='edit'?articles.find(p=>p.id===part):null
+    if(section==='edit' && !post) {
+      app.innerHTML='<div class="page"><h1>未找到文章</h1><a href="#/write">← 返回文章管理</a></div>'
+      return
+    }
+    document.title=(post?'编辑文章':'写文章')+' · 山间来信'
+    app.innerHTML='<div class="studio editor"></div>'
+    editArticle(app.querySelector('.editor'),icon,post,id=>{
+      if(!signedIn()) return signIn(app,icon)
+      if(post) listState.selected.delete(post.id)
+      if(!id) location.replace('#/write')
+      else if(!post) location.replace('#/write/edit/'+id)
+      else writer(app,icon)
+    })
+    return
+  }
   document.title=(inbox?'消息中心':'作者工作台')+' · 山间来信'
   app.innerHTML=`<div class="studio">
     <div class="studio-head">
@@ -62,7 +86,7 @@ export function writer(app,icon) {
     <div class="studio-tabs">
       <a href="#/write" ${inbox?'':'aria-current="page"'}>${icon('file')}文章管理</a>
       <a href="#/write/messages/likes" ${inbox?'aria-current="page"':''}>${icon('inbox')}消息中心</a>
-      <button id="newPost" class="primary">${icon('plus')}写文章</button>
+      <a id="newPost" class="primary" href="#/write/new">${icon('plus')}${getDraft('draft')?'继续写作':'写文章'}</a>
     </div>
     <section id="panel"></section>
     <dialog id="accountBox" aria-label="修改密码">
@@ -78,6 +102,10 @@ export function writer(app,icon) {
   box.querySelector('.row button').onclick=()=>box.close()
   box.onclose=()=>box.querySelector('form').reset()
   $('#exit').onclick=async ()=>{
+    listState.query=listState.category=''
+    listState.page=0
+    listState.selected.clear()
+    inMemoryDrafts.clear()
     const pending=logout()
     signIn(app,icon)
     try {await pending} catch {notify('本机已退出，远程会话注销未确认')}
@@ -96,112 +124,82 @@ export function writer(app,icon) {
     finally {button.disabled=false}
   }
   const signOutIfExpired=()=>{ if(!signedIn() && box.isConnected) signIn(app,icon) }
-  if(inbox) {
-    $('#newPost').onclick=()=>location.hash='#/write/new'
-    return messages($('#panel'),icon,part==='comments'?'comments':'likes',signOutIfExpired)
-  }
-  const initial=editorLink?articles.find(p=>p.id===part):null
-  if(editorLink || section==='new') history.replaceState(null,'','#/write')
-  library($('#panel'),icon,initial,!!initial||section==='new',signOutIfExpired)
+  if(inbox) return messages($('#panel'),icon,part==='comments'?'comments':'likes',signOutIfExpired)
+  library($('#panel'),icon,signOutIfExpired)
 }
 
-function library(panel,icon,initial,showEditor,checkLogin) {
-  panel.innerHTML=`<aside class="shelf">
-    <div class="shelf-tools">
-      <label>${icon('search')}<input id="query" type="search" aria-label="搜索文章标题" placeholder="搜索文章标题"></label>
+function library(panel,icon,checkLogin) {
+  panel.innerHTML=`<section class="library" aria-label="文章列表">
+    <div class="library-tools">
+      <label class="title-search">${icon('search')}<input id="query" type="search" aria-label="搜索文章标题" placeholder="搜索文章标题"></label>
       <select id="category" aria-label="按分类筛选"><option value="">全部分类</option>${categories.map(c=>`<option>${c}</option>`).join('')}</select>
+      <small id="total" aria-live="polite"></small>
     </div>
-    <div class="selection"><label><input type="checkbox" id="all">全选本页</label>
-      <small id="total"></small><button id="clear" hidden>取消选择</button>
+    <div class="selection">
+      <label><input type="checkbox" id="all">全选本页</label>
+      <span id="chosen" aria-live="polite"></span><button id="clear" hidden>取消选择</button>
+      <div id="bulk">
+        <button data-op="category" disabled>${icon('list')}批量修改分类</button>
+        <button class="danger" data-op="delete" disabled>${icon('trash')}批量删除</button>
+      </div>
     </div>
-    <div id="bulk" hidden>
-      <button data-op="category">修改分类</button>
-      <button class="danger" data-op="delete">${icon('trash')}批量删除</button>
+    <div class="columns" aria-hidden="true">
+      <span>文章标题</span><span>分类</span><span>发布日期</span><span>点赞</span><span>评论</span><span>操作</span>
     </div>
-    <div id="posts"></div>
+    <ul id="posts"></ul>
     <div class="pager" hidden><button id="prev">上一页</button><small></small><button id="next">下一页</button></div>
-  </aside>
-  <div class="edit-side">
-    <button id="backList">← 文章列表</button>
-    <div class="editor"></div>
-  </div>
+  </section>
   <dialog id="confirmPosts" aria-labelledby="bulkTitle"></dialog>`
   const $=s=>panel.querySelector(s)
-  const editor=$('.editor')
   const list=$('#posts')
-  const selected=new Set()
+  const {selected}=listState
   const size=12
-  let page=initial?Math.max(0,Math.floor(articles.indexOf(initial)/size)):0,visible=[],active=null
+  let visible=[]
+  $('#query').value=listState.query
+  $('#category').value=listState.category
   function draw() {
-    const search=$('#query').value.trim().toLowerCase()
-    const category=$('#category').value
+    const search=listState.query.trim().toLowerCase()
+    const category=listState.category
     const filtered=articles.filter(p=>(!category||category===p.category) && p.title.toLowerCase().includes(search))
     const pages=Math.ceil(filtered.length/size)
-    page=Math.min(page,Math.max(0,pages-1))
+    const page=listState.page=Math.min(listState.page,Math.max(0,pages-1))
     visible=filtered.slice(page*size,(page+1)*size)
     $('.pager').hidden=pages<=1
     $('.pager small').textContent=(page+1)+' / '+pages
     $('#prev').disabled=page===0
     $('#next').disabled=page+1>=pages
+    $('#total').textContent='共 '+filtered.length+' 篇'
     list.innerHTML=visible.map(p=>{
       const r=reactions(p.id)
-      return `<div class="book" data-id="${p.id}">
-        <input type="checkbox" aria-label="选择《${esc(p.title)}》" value="${p.id}" ${selected.has(p.id)?'checked':''}>
-        <button class="open-post" title="编辑《${esc(p.title)}》" aria-pressed="${active===p.id}">
-          <img src="assets/${p.cover}.webp" alt="">
-          <span class="book-info"><b>${esc(p.title)}</b>
-          <small><span>${esc(p.category)}</span>${p.date}<i>${icon('heart')}${r.likes}</i><i>${icon('comment')}${r.count}</i></small></span>
-        </button></div>`
-    }).join('') || '<p class="empty">暂无符合条件的文章</p>'
-    list.dataset.total=filtered.length
+      return `<li class="book" data-id="${p.id}">
+        <input type="checkbox" aria-label="选择《${esc(p.title)}》" value="${p.id}">
+        <a class="article-title" href="#/post/${p.id}" title="查看《${esc(p.title)}》">
+          <img src="assets/${p.cover}.webp" alt=""><b>${esc(p.title)}</b>
+          ${getDraft(draftKey(p.id))?'<small>草稿</small>':''}
+        </a>
+        <span class="book-category">${esc(p.category)}</span>
+        <time datetime="${p.date}">${p.date}</time>
+        <span class="stat" aria-label="点赞 ${r.likes}">${icon('heart')}${r.likes}</span>
+        <span class="stat" aria-label="评论 ${r.count}">${icon('comment')}${r.count}</span>
+        <a class="open-post" href="#/write/edit/${p.id}" aria-label="编辑《${esc(p.title)}》">${icon('feather')}编辑</a>
+      </li>`
+    }).join('') || '<li class="empty">暂无符合条件的文章</li>'
     selection()
-    markDrafts()
-  }
-  function markDrafts() {
-    for (const el of list.children) {
-      if(el.dataset.id) el.classList.toggle('has-draft',!!read(draftKey(el.dataset.id),null))
-    }
   }
   function selection() {
     const count=visible.filter(p=>selected.has(p.id)).length
     $('#all').disabled=visible.length===0
     $('#all').checked=count>0 && count===visible.length
     $('#all').indeterminate=count>0 && count<visible.length
-    $('#total').textContent=selected.size?'已选 '+selected.size+' 篇':'共 '+list.dataset.total+' 篇'
-    $('#clear').hidden=$('#bulk').hidden=!selected.size
+    $('#chosen').textContent='已选 '+selected.size+' 篇'
+    $('#clear').hidden=!selected.size
+    for(const button of panel.querySelectorAll('#bulk button')) button.disabled=!selected.size
     for(const input of list.querySelectorAll('input')) input.checked=selected.has(input.value)
   }
-  function open(post,navigate=true) {
-    if(editor.dataset.unsaved==='true' && !confirm('草稿未能保存，离开将丢失修改。仍要离开吗？')) return
-    active=post?.id || null
-    for(const btn of list.querySelectorAll('button')) btn.setAttribute('aria-pressed',btn.parentNode.dataset.id===active)
-    panel.classList.toggle('editing',navigate)
-    editArticle(editor,icon,post,id=>{
-      if(!signedIn()) return checkLogin()
-      selected.clear()
-      $('#query').value=$('#category').value=''
-      page=Math.max(0,Math.floor(articles.findIndex(p=>p.id===id)/size))
-      draw()
-      open(articles.find(p=>p.id===id),!!id)
-      refreshStats()
-    })
-    if(mobile() && navigate) panel.scrollIntoView()
-  }
-  function refreshStats() {
-    react('stats').then(()=>{if(panel.isConnected)draw()}).catch(()=>notify('互动统计暂时无法更新'))
-  }
-  editor.addEventListener('draftchange',()=>{
-    const item=list.querySelector('[aria-pressed=true]')
-    if(item) item.closest('.book').classList.toggle('has-draft',editor.dataset.draft==='true')
-  })
-  panel.closest('.studio').querySelector('#newPost').onclick=()=>open(null)
-  $('#backList').onclick=()=>{
-    panel.classList.remove('editing')
-    panel.scrollIntoView()
-  }
-  list.onclick=e=>{
-    const button=e.target.closest('button')
-    if(button) open(articles.find(p=>p.id===button.parentElement.dataset.id))
+  function changePage(delta) {
+    listState.page+=delta
+    draw()
+    panel.scrollIntoView({block:'start'})
   }
   list.onchange=e=>{
     const {value,checked}=e.target
@@ -213,34 +211,37 @@ function library(panel,icon,initial,showEditor,checkLogin) {
     selection()
   }
   $('#clear').onclick=()=>{selected.clear();selection()}
-  $('#query').oninput=$('#category').onchange=()=>{selected.clear();page=0;draw()}
-  $('#prev').onclick=()=>{page--;draw();list.scrollTop=0}
-  $('#next').onclick=()=>{page++;draw();list.scrollTop=0}
+  $('#query').oninput=$('#category').onchange=()=>{
+    selected.clear()
+    listState.page=0
+    listState.query=$('#query').value
+    listState.category=$('#category').value
+    draw()
+  }
+  $('#prev').onclick=()=>changePage(-1)
+  $('#next').onclick=()=>changePage(1)
   $('#bulk').onclick=e=>{
     const op=e.target.closest('button')?.dataset.op
     if(!op || !selected.size) return
     if(selected.size>500) return notify('每次最多管理 500 篇文章，请分批操作')
-    if(editor.dataset.unsaved==='true') return notify('请先导出未保存的草稿')
     const batch=articles.filter(p=>selected.has(p.id))
     confirmBatch($('#confirmPosts'),batch,op,async category=>{
       const changes=await managePosts(batch,op,category)
       for(const p of batch) {
         const key=draftKey(p.id)
-        const draft=read(key,null)
+        const draft=getDraft(key)
         if(!draft) continue
-        if(op==='delete') save(key,null)
-        else if(draft.revision===p.revision) save(key,{...draft,...changes.get(p.id)})
+        if(op==='delete') storeDraft(key,null)
+        else if(draft.revision===p.revision) storeDraft(key,{...draft,...changes.get(p.id)})
       }
       if(!panel.isConnected) return
       selected.clear()
       draw()
-      if(changes.has(active)) open(articles.find(p=>p.id===active),false)
       notify('已'+(op==='delete'?'删除':'更新')+' '+batch.length+' 篇文章')
     },checkLogin)
   }
   draw()
-  open(initial || (showEditor||read('draft',null)?null:articles[0]),showEditor)
-  refreshStats()
+  react('stats').then(()=>{if(panel.isConnected)draw()}).catch(()=>notify('互动统计暂时无法更新'))
 }
 
 function confirmBatch(dialog,posts,operation,apply,checkLogin) {
@@ -344,28 +345,42 @@ function messages(panel,icon,kind,checkLogin) {
 
 function editArticle(root,icon,post,onFinish) {
   const key = draftKey(post?.id)
-  const local = read(key,null)
+  const local = getDraft(key)
   const stale = post && local && local.revision!==post.revision
-  root.innerHTML = `<div class="row draft-tools">
-      <strong>${post?'编辑文章':'新文章'}</strong>
-      ${post?`<a class="view-link" href="#/post/${post.id}">查看原文 ${icon('arrow')}</a>`:''}
-      <button id="upload">${icon('up')}${post?'导入替换':'导入文章'}</button>
-      <input type="file" accept=".md,.markdown,.txt" hidden id="file">
-      <button id="reset">${post?'还原':'清空'}</button>
+  root.innerHTML = `<div class="writing-bar">
+      <a id="backList" href="#/write">← 文章管理</a>
+      <h1>${post?'编辑文章':'写文章'}</h1>
+      <span id="status" role="status"></span>
+      <button id="publish" class="primary" type="submit" form="draft">发布文章</button>
     </div>
     <p class="conflict" ${stale?'':'hidden'}>线上版本已更改。请先导出当前草稿，再点「还原」载入新版本。</p>
     <form id="draft">
       <input aria-label="文章标题" name="title" maxlength="60" placeholder="文章标题" required>
-      <div class="row"><label>分类 <select name="category">${categories.map(c=>`<option>${c}</option>`).join('')}</select></label>
-      <label>日期 <input name="date" type="date" required min="1900-01-01" max="9999-12-31"></label></div>
-      <details class="art-picker"><summary>选择封面</summary><fieldset><legend hidden>选择封面</legend><div class="covers">${covers.map((c,i)=>`<label><input type="radio" name="cover" value="${c}"><img alt="${['海岸','读书','黄昏','森林','湖泊','写作','山间'][i]}" src="assets/${c}.webp"></label>`).join('')}</div></fieldset></details>
-      <input name="summary" maxlength="120" aria-label="文章摘要" placeholder="文章摘要（选填，默认截取正文）">
-      <div class="row modes"><button type="button" id="edit" aria-pressed="true">编辑</button><button type="button" id="preview" aria-pressed="false">预览</button><small id="count"></small></div>
-      <textarea name="body" aria-label="文章正文" placeholder="从这里开始写作，支持 Markdown 排版。也可以导入 UTF-8 编码的 .md 或 .txt 文件。" required></textarea>
+      <div class="row meta-fields">
+        <label>分类 <select name="category">${categories.map(c=>`<option>${c}</option>`).join('')}</select></label>
+        <label>日期 <input name="date" type="date" required min="1900-01-01" max="9999-12-31"></label>
+        ${post?`<a class="view-link" href="#/post/${post.id}">查看原文 ${icon('arrow')}</a>`:''}
+      </div>
+      <details class="art-picker">
+        <summary>摘要和封面</summary>
+        <input name="summary" maxlength="120" aria-label="文章摘要" placeholder="文章摘要（选填，默认截取正文）">
+        <fieldset><legend hidden>选择封面</legend><div class="covers">${covers.map((c,i)=>`<label><input type="radio" name="cover" value="${c}"><img alt="${['海岸','读书','黄昏','森林','湖泊','写作','山间'][i]}" src="assets/${c}.webp"></label>`).join('')}</div></fieldset>
+      </details>
+      <div class="row modes">
+        <button type="button" id="edit" aria-pressed="true">编辑</button>
+        <button type="button" id="preview" aria-pressed="false">预览</button>
+        <button type="button" id="upload">${icon('up')}${post?'导入替换':'导入文章'}</button>
+        <input type="file" accept=".md,.markdown,.txt" hidden id="file">
+        <small id="count"></small>
+      </div>
+      <textarea name="body" aria-label="文章正文" placeholder="从这里开始写作，支持 Markdown 排版。" required></textarea>
       <div id="render" class="prose" hidden></div>
-      <div class="row exports"><span id="status" role="status"></span><button type="button" id="backup">${icon('down')}导出 Markdown</button><button type="button" id="deletePost" hidden>删除文章</button><button id="publish" class="primary">发布文章</button></div>
     </form>
-  `
+    <div class="row draft-tools">
+      <button id="backup">${icon('down')}导出 Markdown</button>
+      <button id="reset">${post?'还原':'清空'}</button>
+      <button id="deletePost" hidden>${icon('trash')}删除文章</button>
+    </div>`
   const $ = selector => root.querySelector(selector)
   const form = $('#draft')
   const fields = form.elements
@@ -376,12 +391,9 @@ function editArticle(root,icon,post,onFinish) {
   }
   function changed() {
     $('#count').textContent = fields.body.value.trim().length+' 字'
-    const saved=save(key,values())
+    const saved=storeDraft(key,values())
     $('#status').textContent = saved?'草稿已存本机':'保存失败，请先导出'
-    root.dataset.unsaved=String(!saved)
-    root.dataset.draft=String(saved)
     if (fields.body.hidden) mode(true)
-    root.dispatchEvent(new Event('draftchange'))
   }
   function fill(draft) {
     draftId = draft.id || crypto.randomUUID()
@@ -390,8 +402,7 @@ function editArticle(root,icon,post,onFinish) {
     $('#publish').textContent=revision?'更新文章':'发布文章'
     for (const key of Object.keys(empty)) fields[key].value = draft[key] ?? empty[key]
     $('#count').textContent=fields.body.value.trim().length+' 字'
-    $('#status').textContent=read(key,null)?'本机草稿':''
-    root.dataset.unsaved='false'
+    $('#status').textContent=inMemoryDrafts.has(key)?'未保存，请先导出':getDraft(key)?'已恢复本机草稿':''
     mode(false)
   }
   function mode(preview) {
@@ -399,18 +410,16 @@ function editArticle(root,icon,post,onFinish) {
     $('#render').hidden = !preview
     $('#preview').setAttribute('aria-pressed',preview)
     $('#edit').setAttribute('aria-pressed',!preview)
-    if (preview) $('#render').innerHTML = `<h1>${esc(fields.title.value || '无标题')}</h1>${markdown(fields.body.value)}`
+    if (preview) $('#render').innerHTML=markdown(fields.body.value) || '<p class="muted">正文为空</p>'
   }
   const replace = () => !(fields.title.value || fields.body.value || fields.summary.value) || confirm('这会覆盖当前草稿。已导出需要保留的内容吗？')
 
   form.oninput = changed
   $('#reset').onclick=()=>{
     if (!replace()) return
-    save(key,null)
-    root.dataset.draft='false'
+    storeDraft(key,null)
     fill(post || empty)
     $('.conflict').hidden=true
-    root.dispatchEvent(new Event('draftchange'))
   }
   $('#upload').onclick = ()=> $('#file').click()
   $('#file').onchange = async e => {
@@ -430,7 +439,7 @@ function editArticle(root,icon,post,onFinish) {
       }
     } catch { notify('无法读取文件，请使用 UTF-8 编码') }
   }
-  $('#edit').onclick = ()=> mode(false)
+  $('#edit').onclick = ()=> {mode(false);fields.body.focus({preventScroll:true})}
   $('#preview').onclick = ()=> mode(true)
   $('#backup').onclick = ()=> {
     const {title,body} = values()
@@ -454,17 +463,16 @@ function editArticle(root,icon,post,onFinish) {
 
   async function submit(postData,remove) {
     if(!$('.conflict').hidden) return notify('线上版本已更改，请先备份草稿并还原')
-    const studio=root.closest('.studio')
-    studio.inert=true
+    root.inert=true
     try {
       const result=await writePost(postData,remove)
-      save(key,null)
+      storeDraft(key,null)
       if (form.isConnected) onFinish(remove?null:result.id)
       notify(remove?'文章已删除':post?'文章已更新':'文章已发布')
     } catch(err) {
       notify(err.message)
       if(!signedIn() && form.isConnected) onFinish()
-    } finally {studio.inert=false}
+    } finally {root.inert=false}
   }
   fill(local || post || empty)
 }

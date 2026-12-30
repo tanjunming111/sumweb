@@ -1,5 +1,5 @@
-import { articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=3'
-import { writer } from './writer.js?v=3'
+import { articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=4'
+import { writer } from './writer.js?v=4'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
