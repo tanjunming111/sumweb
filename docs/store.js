@@ -25,6 +25,16 @@ if (!/^[a-f0-9]{64}$/.test(reader)) {
 
 // The site shares its Pages origin with other projects. Keep author credentials in memory.
 let session = null
+let member=null
+export function clearExpiredReader() {
+  if(member?.expired) setMember(null)
+}
+export function readerName() { return member?.nickname || '' }
+function setMember(value) {
+  member=value
+  document.querySelector('#readerLink').textContent=member?.nickname || '登录 / 注册'
+  for(const id of Object.keys(stats)) delete stats[id]
+}
 let refreshing
 export function signedIn() { return !!session }
 async function request(path,{method='GET',data,token,headers={}}={}) {
@@ -35,6 +45,12 @@ async function request(path,{method='GET',data,token,headers={}}={}) {
   }).catch(()=>{throw new Error('网络连接失败，请重试')})
   const result = await response.text()
   if (!response.ok) {
+    if (result.includes('reader expired')) {
+      if (member && member.token===data?.token) member.expired=true
+      throw new Error('读者登录已过期，请重新登录')
+    }
+    if (result.includes('reserved nickname')) throw new Error('该昵称为站长保留，请换一个昵称')
+    if (result.includes('already reviewed')) throw new Error('这条申请已处理，请刷新列表')
     if (result.includes('selection changed')) throw new Error('所选文章已在其他地方更改，本次未执行。请刷新后重试。')
     if (result.includes('comment unavailable')) throw new Error('原评论已被删除，请刷新后重试')
     if (result.includes('comment rate limit')) throw new Error('留言过于频繁，请稍后再试')
@@ -70,6 +86,7 @@ export async function login(email,password) {
     await request('/auth/v1/logout?scope=local',{method:'POST',token:result.access_token})
     throw new Error('该账号没有作者权限')
   }
+  if(member) await readerLogout().catch(()=>{})
   session=result
 }
 export async function logout() {
@@ -94,10 +111,14 @@ export function reactions(id) {
   return stats[id] || {liked:false,likes:'–',count:'–'}
 }
 export async function react(action,article,options={}) {
+  if(member?.expired) throw new Error('读者登录已过期，请点击顶部昵称重新登录')
+  const activeMember=member
+  const author=signedIn()
   const result=await request('/rest/v1/rpc/react',{
-    method:'POST',data:{action,article,token:reader,...options},
-    token:session && action!=='stats' ? await accessToken() : null
+    method:'POST',data:{action,article,token:activeMember?.token || reader,...options},
+    token:author ? await accessToken() : null
   })
+  if(activeMember!==member || author!==signedIn()) throw new Error('登录状态已变化，请刷新')
   Object.assign(stats,result.stats)
   return result.comments
 }
@@ -169,5 +190,31 @@ export async function managePosts(posts,operation,category) {
 export async function inboxStatus(kind=null,seenIds=[],markAll=false) {
   return request('/rest/v1/rpc/inbox_status',{
     method:'POST',token:await accessToken(),data:{kind,seen_ids:seenIds,mark_all:markAll}
+  })
+}
+
+export async function readerAccess(operation,nick,mail,passphrase,form) {
+  const result=await request('/rest/v1/rpc/reader_access',{
+    method:'POST',data:{operation,nick,mail,passphrase}
+  })
+  if(operation==='login' && result.status==='approved' && result.token) {
+    if(!form.isConnected || signedIn()) {
+      await request('/rest/v1/rpc/reader_logout',{method:'POST',data:{token:result.token}})
+      throw new Error('登录页面已关闭')
+    }
+    setMember(result)
+  }
+  return result.status
+}
+
+export async function readerLogout() {
+  const token=member?.token
+  setMember(null)
+  if(token) await request('/rest/v1/rpc/reader_logout',{method:'POST',data:{token}})
+}
+
+export async function reviewReaders(queue,page,requestId=null,decision=null) {
+  return request('/rest/v1/rpc/review_readers',{
+    method:'POST',token:await accessToken(),data:{queue,skip_rows:page*20,request_id:requestId,decision}
   })
 }

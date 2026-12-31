@@ -1,10 +1,12 @@
-import { openReply, replyContext } from './replies.js?v=5'
-import { signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=5'
-import { writer } from './writer.js?v=5'
+import { openReply, replyContext } from './replies.js?v=6'
+import { readerPage } from './accounts.js?v=6'
+import { readerName, signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=6'
+import { writer } from './writer.js?v=6'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
 const paths = {
+  readers:'<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M16 10l2 2 4-5"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
   inbox:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
   refresh:'<path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/>',
@@ -98,9 +100,9 @@ function interactions(post) {
   </div>
   <section id="comments">
     <h2>评论 <small></small></h2>
-    <p class="muted">留言会公开显示。使用同一浏览器可撤回自己的评论。</p>
+    <p class="muted">留言会公开显示。${signedIn()?'站长可以管理所有评论。':readerName()?'登录同一账号即可撤回自己的评论。':'访客可在本浏览器撤回评论，也可以 <a href="#/account">登录读者账号</a>。'}</p>
     <form><textarea name="body" aria-label="评论内容" placeholder="写下你的想法…" maxlength="1000" required></textarea>
-    <div class="row">${signedIn()?'<small>以站长身份留言</small>':'<input name="nickname" placeholder="昵称（选填）" aria-label="昵称" maxlength="24">'}
+    <div class="row">${signedIn()?'<small>以站长身份留言</small>':readerName()?`<small>以 ${esc(readerName())} 身份留言</small>`:'<input name="nickname" placeholder="昵称（选填）" aria-label="昵称" maxlength="24">'}
     <button class="primary">发表评论</button></div></form>
     <div id="entries" aria-live="polite">正在读取评论…</div>
     <button id="more" hidden>加载更多评论</button>
@@ -119,7 +121,7 @@ function interactions(post) {
   function comment(c) {
     return `<article data-comment="${c.id}" class="comment${c.thread_id?' is-reply':''}">
       <div class="comment-meta">
-        <strong>${esc(c.nickname)}</strong>${c.by_author?'<span class="owner-tag">作者</span>':''}
+        <strong>${esc(c.nickname)}</strong>${c.by_author?'<span class="owner-tag">作者</span>':c.member?'<span class="owner-tag">读者</span>':''}
         ${replyContext(c)}
         <small>${new Date(c.created_at).toLocaleString('zh-CN')}</small>
       </div>
@@ -286,14 +288,16 @@ app.addEventListener('click',async e=>{
 function route() {
   const [,page='',id,part] = location.hash.split('/')
   const post = page==='post' && articles.find(p=>p.id===id)
-  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台'})[page]
+  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台',account:'读者账号'})[page]
   document.title = title ? title+' · 山间来信' : '山间来信'
   document.querySelectorAll('nav a').forEach(a=>{
     if (a.hash==='#/'+page) a.setAttribute('aria-current','page')
     else a.removeAttribute('aria-current')
   })
   if (finder.open) finder.close()
-  if (page==='write') writer(app,icon)
+  $('#readerLink').hidden=signedIn()
+  if (page==='account') readerPage(app,id==='register',icon)
+  else if (page==='write') writer(app,icon)
   else if (page==='archive') archive()
   else if (page==='about') about()
   else if (post && app.dataset.post!==id) detail(post)

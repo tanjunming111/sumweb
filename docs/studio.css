@@ -211,8 +211,8 @@
 .quick-edit{display:inline-flex;align-self:center;gap:4px;align-items:center;color:var(--muted);flex:none}
 @media(max-width:560px){.quick-edit{align-self:flex-start;font-size:13px!important}.quick-edit svg{display:none}}
 .unread{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border-radius:16px;color:white;background:#cf3936;font:600 12px/1 Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
-.studio #inboxLink{position:relative}
-#inboxLink .unread{position:absolute;top:5px;left:calc(100% - 3px);box-shadow:0 0 0 2px var(--paper)}
+.studio :is(#inboxLink,#requestsLink){position:relative}
+:is(#inboxLink,#requestsLink) .unread{position:absolute;top:5px;left:calc(100% - 3px);box-shadow:0 0 0 2px var(--paper)}
 .feed-tools{flex-wrap:wrap;row-gap:5px}
 .feed-tools a:has(.unread:not([hidden]))>span{display:none}
 .event-links [data-reply]{margin-left:auto;flex:none;color:var(--blue)}
@@ -229,20 +229,45 @@
  .event-art,.event-text:has(.reply-form)~.quick-edit{display:none}
  .event-links a{flex-basis:100%}
  .event-links [data-reply]{margin-left:0}
- #inboxLink .unread{top:2px}
+ :is(#inboxLink,#requestsLink) .unread{top:2px}
 }
 @media(max-width:480px){
  .feed-tools a svg{display:none}
  .mailbox{padding-inline:12px}
- .studio-tabs:has(.unread:not([hidden])){gap:13px}
- .studio-tabs:has(.unread:not([hidden])) #newPost svg{display:none}
+
+
 }
 @media(max-width:380px){
- .studio-tabs:has(.unread:not([hidden])){gap:10px}
- .studio-tabs:has(.unread:not([hidden])) #newPost{padding-inline:6px}
+
+
  .feed-tools{gap:8px}
  .feed-tools a{font-size:13px}
  .feed-tools button{font-size:12px}
  .feed-tools .unread{padding:0 4px}
  .event .stamp{display:none}
+}
+.requests .feed-tools button{margin-left:auto}
+.requests .muted,.request-mail{font-size:14px}
+.requests .muted{margin:15px 0 0}
+.requests .event{align-items:center;gap:26px}
+.requests .row{gap:20px}
+.requests [data-choice=rejected]{color:var(--red);padding:8px}
+.request-mail{margin-top:4px;color:var(--text)}
+.decision{color:var(--blue);background:var(--soft);padding:4px 12px;border-radius:8px}
+.studio-tabs{gap:38px;white-space:nowrap}
+@media(max-width:760px){
+ .studio-tabs{gap:32px}
+ .studio-tabs a svg{display:none}
+ .studio-tabs a:not(.primary){font-size:14px}
+ .requests .event{flex-wrap:wrap;gap:8px}
+ .requests .event-text{flex-basis:100%}
+ .requests .row{margin-left:auto}
+}
+@media(max-width:560px){
+ .studio-tabs{gap:14px}
+ .studio-tabs :is(#inboxLink,#requestsLink) .unread{left:auto;right:-10px;top:-5px;height:16px;min-width:16px;font-size:10px}
+}
+@media(max-width:380px){
+ .studio-tabs{gap:11px}
+ .studio-tabs a:not(.primary){font-size:13px}
 }

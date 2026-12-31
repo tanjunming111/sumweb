@@ -1,4 +1,4 @@
-import { signedIn, escapeText as esc, react, notify } from './store.js?v=5'
+import { readerName, signedIn, escapeText as esc, react, notify } from './store.js?v=6'
 
 export function replyContext(item) {
   if(!item.thread_id) return ''
@@ -15,7 +15,7 @@ export function openReply({host,article,target,name,nickname='',sent,busy}) {
       <textarea name="body" aria-label="回复内容" placeholder="写下你的回复…" maxlength="1000" required></textarea>
     </label>
     <div class="reply-controls">
-      ${signedIn()?'<small>以站长身份公开回复</small>':`<input name="nickname" aria-label="回复昵称" maxlength="24" value="${esc(nickname)}" placeholder="昵称（选填）">`}
+      ${signedIn()?'<small>以站长身份公开回复</small>':readerName()?`<small>以 ${esc(readerName())} 身份回复</small>`:`<input name="nickname" aria-label="回复昵称" maxlength="24" value="${esc(nickname)}" placeholder="昵称（选填）">`}
       <button type="button" class="cancel-reply">取消</button>
       <button type="submit" class="primary">发送回复</button>
     </div>`

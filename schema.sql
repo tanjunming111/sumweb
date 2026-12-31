@@ -88,22 +88,168 @@ create index comments_unread on journal_private.comments(id) where not seen;
 create index comments_parent on journal_private.comments(parent_id);
 create index comments_thread on journal_private.comments(post_id,(coalesce(thread_id,id)),created_at);
 
+-- Reader accounts are isolated from the Supabase Auth owner and cannot publish.
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create table journal_private.readers (
+  id uuid primary key default gen_random_uuid(),
+  nickname text not null,
+  email text not null,
+  password_hash text not null,
+  status text not null default 'pending' check(status in ('pending','approved','rejected')),
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz
+);
+create unique index readers_email on journal_private.readers(email) where status <> 'rejected';
+create unique index readers_name on journal_private.readers(lower(nickname)) where status <> 'rejected';
+create index reader_requests on journal_private.readers(status,created_at desc,id desc);
+create index reader_login on journal_private.readers(email,created_at desc);
+create table journal_private.reader_sessions (
+  digest bytea primary key,
+  reader_id uuid not null references journal_private.readers on delete cascade,
+  expires_at timestamptz not null default (now()+interval '12 hours')
+);
+create index reader_sessions_reader on journal_private.reader_sessions(reader_id);
+create index reader_expiry on journal_private.reader_sessions(expires_at);
+create table journal_private.reader_attempts (
+  bucket bytea primary key,
+  attempts integer not null default 1,
+  until_at timestamptz not null
+);
+alter table journal_private.readers enable row level security;
+alter table journal_private.reader_sessions enable row level security;
+alter table journal_private.reader_attempts enable row level security;
+revoke all on journal_private.readers,journal_private.reader_sessions,journal_private.reader_attempts from public,anon,authenticated;
+
+-- Only called from the private login function. Keep failed attempts committed.
+create function journal_private.throttled(label text, max_count int, duration interval)
+returns boolean language sql set search_path='' as $$
+  insert into journal_private.reader_attempts as a(bucket,until_at)
+  values(sha256(convert_to(label,'UTF8')),now()+duration)
+  on conflict(bucket) do update set
+    attempts=case when a.until_at<=now() then 1 else a.attempts+1 end,
+    until_at=case when a.until_at<=now() then excluded.until_at else a.until_at end
+  returning attempts>max_count
+$$;
+revoke all on function journal_private.throttled from public,anon,authenticated;
+
+create function journal_private.reader_access(operation text, nick text, mail text, passphrase text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  account journal_private.readers%rowtype;
+  secret text;
+  hashed text;
+  addr text := coalesce(nullif(current_setting('request.headers',true),'')::jsonb->>'cf-connecting-ip','shared');
+begin
+  nick:=btrim(nick);
+  mail:=lower(btrim(mail));
+  if operation is null or operation not in ('register','login')
+    or nick is null or length(nick) not between 1 and 24 or nick ~ '[[:cntrl:]]' or nick in ('站长','作者','匿名读者')
+    or mail is null or length(mail)>254 or mail !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
+    or passphrase is null or length(passphrase)<8 or octet_length(passphrase)>72 then
+    return '{"status":"invalid"}';
+  end if;
+  if journal_private.throttled(operation,case when operation='register' then 20 else 120 end,interval '1 minute')
+    or journal_private.throttled(operation||':ip:'||addr,case when operation='register' then 5 else 30 end,interval '5 minutes')
+    or journal_private.throttled(operation||':mail:'||mail,8,interval '5 minutes') then
+    return '{"status":"limited"}';
+  end if;
+  delete from journal_private.reader_attempts where until_at<now();
+  delete from journal_private.reader_sessions where expires_at<now();
+  if operation='register' then
+    hashed:=extensions.crypt(passphrase,extensions.gen_salt('bf',11));
+    insert into journal_private.readers(nickname,email,password_hash) values(nick,mail,hashed)
+      on conflict do nothing;
+    if not found then return '{"status":"duplicate"}'; end if;
+    return '{"status":"pending"}';
+  end if;
+  select * into account from journal_private.readers where email=mail order by created_at desc,id desc limit 1;
+  hashed:=extensions.crypt(passphrase,coalesce(account.password_hash,extensions.gen_salt('bf',11)));
+  if account.id is null or hashed is distinct from account.password_hash or account.nickname<>nick then
+    return '{"status":"invalid"}';
+  end if;
+  if account.status<>'approved' then return jsonb_build_object('status',account.status); end if;
+  secret:='member.'||encode(extensions.gen_random_bytes(32),'hex');
+  insert into journal_private.reader_sessions(digest,reader_id)
+    values(sha256(convert_to(secret,'UTF8')),account.id);
+  return jsonb_build_object('status','approved','nickname',account.nickname,'token',secret);
+end $$;
+create function public.reader_access(operation text,nick text,mail text,passphrase text)
+returns jsonb language sql security invoker set search_path='' as $$
+  select journal_private.reader_access(operation,nick,mail,passphrase)
+$$;
+create function journal_private.reader_logout(token text)
+returns void language sql security definer set search_path='' as $$
+  delete from journal_private.reader_sessions where digest=sha256(convert_to(token,'UTF8'))
+$$;
+create function public.reader_logout(token text) returns void language sql security invoker set search_path='' as $$
+  select journal_private.reader_logout(token)
+$$;
+revoke all on function journal_private.reader_access,public.reader_access,journal_private.reader_logout,public.reader_logout from public,anon,authenticated;
+grant execute on function journal_private.reader_access,public.reader_access,journal_private.reader_logout,public.reader_logout to anon;
+
+create function journal_private.review_readers(queue text, request_id uuid, decision text, skip_rows int)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  entries jsonb;
+begin
+  if not journal_private.is_author() then raise insufficient_privilege using message='author required'; end if;
+  if queue is null or queue not in ('pending','history') then raise exception 'invalid queue'; end if;
+  if request_id is not null then
+    if decision is null or decision not in ('approved','rejected') then raise exception 'invalid decision'; end if;
+    update journal_private.readers set status=decision,reviewed_at=now() where id=request_id and status='pending';
+    if not found then raise exception 'already reviewed'; end if;
+  end if;
+  select coalesce(jsonb_agg(to_jsonb(t) order by coalesce(t.reviewed_at,t.created_at) desc,t.id desc),'[]'::jsonb)
+  into entries from (
+    select id,nickname,email,status,created_at,reviewed_at from journal_private.readers
+    where (status='pending')=(queue='pending')
+    order by coalesce(reviewed_at,created_at) desc,id desc limit 21 offset greatest(0,skip_rows)
+  ) t;
+  return entries;
+end $$;
+create function public.review_readers(queue text,request_id uuid default null,decision text default null,skip_rows int default 0)
+returns jsonb language sql security invoker set search_path='' as $$
+  select journal_private.review_readers(queue,request_id,decision,skip_rows)
+$$;
+revoke all on function journal_private.review_readers,public.review_readers from public,anon,authenticated;
+grant execute on function journal_private.review_readers,public.review_readers to authenticated;
+
+alter table journal_private.likes
+  add column by_author boolean not null default false,
+  add column nickname text;
+alter table journal_private.comments add column member boolean not null default false;
+
 create function journal_private.react(action text, token text, article text, nick text, message text, target uuid, skip_rows int)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   who bytea;
+  member_id uuid;
+  display_name text;
   thread uuid;
   admin boolean := false;
   counts jsonb;
   entries jsonb;
 begin
-  if token is null or token !~ '^[0-9a-f]{64}$' then raise exception 'invalid reader'; end if;
-  who := sha256(convert_to(token,'UTF8'));
-  if auth.uid() is not null then admin := journal_private.is_author(); end if;
+  if auth.uid() is not null then
+    admin := journal_private.is_author();
+    if not admin then raise insufficient_privilege using message='author required'; end if;
+    who := sha256(convert_to('author:'||auth.uid()::text,'UTF8'));
+    display_name := '站长';
+  elsif token ~ '^member[.][0-9a-f]{64}$' then
+    select r.id,r.nickname into member_id,display_name from journal_private.reader_sessions s
+      join journal_private.readers r on r.id=s.reader_id
+      where s.digest=sha256(convert_to(token,'UTF8')) and s.expires_at>now() and r.status='approved';
+    if not found then raise exception 'reader expired'; end if;
+    who := sha256(convert_to('member:'||member_id::text,'UTF8'));
+  elsif token ~ '^[0-9a-f]{64}$' then
+    who := sha256(convert_to(token,'UTF8'));
+  else raise exception 'invalid reader';
+  end if;
   if action is null or action not in ('stats','read','like','unlike','comment','reply','remove') then raise exception 'invalid action'; end if;
   if action <> 'stats' and not exists(select 1 from public.posts where id=article) then raise exception 'missing article'; end if;
   if action='like' then
-    insert into journal_private.likes(post_id,reader,seen) values(article,who,admin) on conflict do nothing;
+    insert into journal_private.likes(post_id,reader,seen,by_author,nickname) values(article,who,admin,admin,display_name) on conflict do nothing;
   elsif action='unlike' then
     delete from journal_private.likes where post_id=article and reader=who;
   elsif action in ('comment','reply') then
@@ -116,9 +262,10 @@ begin
         where c.id=target and c.post_id=article for key share;
       if not found then raise exception 'comment unavailable'; end if;
     end if;
-    insert into journal_private.comments(post_id,reader,nickname,body,parent_id,thread_id,by_author,seen)
-      values(article,who,case when admin then '站长' else coalesce(nullif(btrim(nick),''),'匿名读者') end,
-        btrim(message),case when action='reply' then target end,thread,admin,admin);
+    if display_name is null and btrim(nick) in ('站长','作者') then raise exception 'reserved nickname'; end if;
+    insert into journal_private.comments(post_id,reader,nickname,body,parent_id,thread_id,by_author,seen,member)
+      values(article,who,coalesce(display_name,nullif(btrim(nick),''),'匿名读者'),
+        btrim(message),case when action='reply' then target end,thread,admin,admin,member_id is not null);
   elsif action='remove' then
     delete from journal_private.comments where id=target and post_id=article and (admin or reader=who);
     if not found then raise exception 'comment unavailable'; end if;
@@ -138,7 +285,7 @@ begin
     )
     select coalesce(jsonb_agg(jsonb_build_object(
       'id',c.id,'nickname',c.nickname,'body',c.body,'created_at',c.created_at,
-      'removable',admin or c.reader=who,'by_author',c.by_author,
+      'removable',admin or c.reader=who,'by_author',c.by_author,'member',c.member,
       'thread_id',c.thread_id,'parent_id',c.parent_id,'reply_to',parent.nickname
     ) order by t.recent desc,t.root desc,c.thread_id is not null,c.created_at,c.id),'[]'::jsonb)
     into entries
@@ -168,7 +315,7 @@ begin
   if kind='likes' then
     select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc nulls last,t.id desc),'[]'::jsonb)
     into entries from (
-      select l.id,not l.seen as unread,l.created_at,l.post_id,p.title,p.cover
+      select l.id,l.by_author,l.nickname,not l.seen as unread,l.created_at,l.post_id,p.title,p.cover
       from journal_private.likes l join public.posts p on p.id=l.post_id
       where before_id is null or
         (coalesce(l.created_at,'-infinity'::timestamptz),l.id)
@@ -178,19 +325,19 @@ begin
   elsif kind='comments' then
     select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc,t.id desc),'[]'::jsonb)
     into entries from (
-      select c.id,not c.seen as unread,c.created_at,c.post_id,p.title,p.cover,c.nickname,c.body,
+      select c.id,c.by_author,c.member,not c.seen as unread,c.created_at,c.post_id,p.title,p.cover,c.nickname,c.body,
         c.thread_id,parent.nickname as reply_to,
         exists(select 1 from journal_private.comments r where r.parent_id=c.id and r.by_author) as replied
       from journal_private.comments c join public.posts p on p.id=c.post_id
       left join journal_private.comments parent on parent.id=c.parent_id
-      where not c.by_author and (before_id is null or (c.created_at,c.id)<(before_time,before_id))
+      where (before_id is null or (c.created_at,c.id)<(before_time,before_id))
       order by c.created_at desc,c.id desc limit 21
     ) t;
   else raise exception 'unknown feed';
   end if;
   return jsonb_build_object('entries',entries,
     'likes',(select count(*) from journal_private.likes),
-    'comments',(select count(*) from journal_private.comments where not by_author));
+    'comments',(select count(*) from journal_private.comments));
 end $$;
 revoke all on function journal_private.author_messages from public,anon;
 grant execute on function journal_private.author_messages to authenticated;
@@ -248,7 +395,8 @@ begin
   if mark_all or (kind='comments' and cardinality(seen_ids)>0) then
     update journal_private.comments set seen=true where not seen and (mark_all or id=any(seen_ids));
   end if;
-  return jsonb_build_object('likes',(select count(*) from journal_private.likes where not seen),
+  return jsonb_build_object('pending',(select count(*) from journal_private.readers where status='pending'),
+    'likes',(select count(*) from journal_private.likes where not seen),
     'comments',(select count(*) from journal_private.comments where not seen));
 end $$;
 revoke all on function journal_private.inbox_status from public,anon;

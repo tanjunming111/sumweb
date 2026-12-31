@@ -1,5 +1,6 @@
-import { openReply, replyContext } from './replies.js?v=5'
-import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=5'
+import { requests } from './accounts.js?v=6'
+import { openReply, replyContext } from './replies.js?v=6'
+import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=6'
 
 function today() {
   const d = new Date()
@@ -14,6 +15,7 @@ function download(name, content) {
 }
 
 function signIn(app,icon) {
+  document.querySelector('#readerLink').hidden=false
   app.innerHTML=`<section class="page signin">
     <h1>作者登录</h1><p class="muted">仅限站长。读者无需登录即可点赞和评论。</p>
     <form><label>邮箱<input name="email" type="email" autocomplete="username" placeholder="站长邮箱" required></label>
@@ -58,9 +60,11 @@ function migrateDraft() {
 
 export function writer(app,icon) {
   if(!signedIn()) return signIn(app,icon)
+  document.querySelector('#readerLink').hidden=true
   migrateDraft()
   const [,,section,part]=location.hash.split('/')
   const inbox=section==='messages'
+  const reviewing=section==='requests'
   if(section==='edit'||section==='new') {
     const post=section==='edit'?articles.find(p=>p.id===part):null
     if(section==='edit' && !post) {
@@ -78,15 +82,16 @@ export function writer(app,icon) {
     })
     return
   }
-  document.title=(inbox?'消息中心':'作者工作台')+' · 山间来信'
+  document.title=(reviewing?'注册请求':inbox?'消息中心':'作者工作台')+' · 山间来信'
   app.innerHTML=`<div class="studio">
     <div class="studio-head">
       <h1>作者工作台</h1>
       <button id="account">修改密码</button><span></span><button id="exit">退出登录</button>
     </div>
     <div class="studio-tabs">
-      <a href="#/write" ${inbox?'':'aria-current="page"'}>${icon('file')}文章管理</a>
+      <a href="#/write" ${inbox||reviewing?'':'aria-current="page"'}>${icon('file')}文章管理</a>
       <a id="inboxLink" href="#/write/messages/likes" ${inbox?'aria-current="page"':''}>${icon('inbox')}消息中心<b class="unread" data-unread="total" hidden></b></a>
+      <a id="requestsLink" href="#/write/requests" ${reviewing?'aria-current="page"':''}>${icon('readers')}注册请求<b class="unread" data-unread="pending" hidden></b></a>
       <a id="newPost" class="primary" href="#/write/new">${icon('plus')}${getDraft('draft')?'继续写作':'写文章'}</a>
     </div>
     <section id="panel"></section>
@@ -126,6 +131,7 @@ export function writer(app,icon) {
   }
   const signOutIfExpired=()=>{ if(!signedIn() && box.isConnected) signIn(app,icon) }
   const sync=watchInbox(app.querySelector('.studio'),signOutIfExpired)
+  if(reviewing) return requests($('#panel'),icon,part==='history',signOutIfExpired,sync)
   if(inbox) return messages($('#panel'),icon,part==='comments'?'comments':'likes',signOutIfExpired,sync)
   sync()
   library($('#panel'),icon,signOutIfExpired)
@@ -282,10 +288,10 @@ function watchInbox(studio,checkLogin) {
       if(!studio.isConnected || request!==sequence) return
       counts.total=counts.likes+counts.comments
       for(const badge of studio.querySelectorAll('[data-unread]')) {
-        const n=counts[badge.dataset.unread]
+        const n=counts[badge.dataset.unread] || 0
         badge.hidden=n===0
         badge.textContent=n>99?'99+':String(n)
-        badge.setAttribute('aria-label',n+' 条未读消息')
+        badge.setAttribute('aria-label',n+(badge.dataset.unread==='pending'?' 条注册申请':' 条未读消息'))
       }
       const markAll=studio.querySelector('#markAll')
       if(markAll) markAll.hidden=counts.total===0
@@ -336,7 +342,7 @@ function messages(panel,icon,kind,checkLogin,sync) {
     return `<article class="event ${likes?'like-event':''}" data-item="${c.id}" data-post="${c.post_id}">
       <div class="stamp">${icon(likes?'heart':'comment')}</div>
       <div class="event-text">
-        <div class="event-line"><strong>${likes?'匿名读者':esc(c.nickname)}</strong>${likes?'赞了你的文章':c.thread_id?replyContext(c):'发表了评论'}${date}</div>
+        <div class="event-line"><strong>${c.by_author?'站长':esc(c.nickname || '匿名读者')}</strong>${c.by_author?'<span class="owner-tag">作者</span>':c.member || (likes && c.nickname)?'<span class="owner-tag">读者</span>':''}${likes?'赞了文章':c.thread_id?replyContext(c):'发表了评论'}${date}</div>
         ${likes?'':`<p>${esc(c.body)}</p>`}
         <div class="event-links">
           <a href="#/post/${c.post_id}${likes?'':'/comments'}">《${esc(c.title)}》</a>
@@ -380,7 +386,16 @@ function messages(panel,icon,kind,checkLogin,sync) {
       openReply({
         host:row.querySelector('.event-text'),article:row.dataset.post,target:row.dataset.item,
         name:row.querySelector('strong').textContent,busy:setBusy,
-        sent:()=>{row.querySelector('[data-reply]').textContent='再次回复'}
+        sent:items=>{
+          row.querySelector('[data-reply]').textContent='再次回复'
+          const reply=items.filter(c=>c.by_author && c.parent_id===row.dataset.item).at(-1)
+          if(reply) {
+            list.insertAdjacentHTML('afterbegin',entry({...reply,post_id:row.dataset.post,
+              title:articles.find(p=>p.id===row.dataset.post)?.title || '',
+              cover:articles.find(p=>p.id===row.dataset.post)?.cover || 'mountain'}))
+            $('#commentsCount').textContent=Number($('#commentsCount').textContent)+1
+          }
+        }
       })
       return
     }

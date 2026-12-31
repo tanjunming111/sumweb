@@ -247,6 +247,23 @@ button:disabled{cursor:progress;opacity:.58}
   .brand img{width:30px}
   .tools{margin-left:6px}
 }
-@media(max-width:365px){
-  nav a[href="#/"]{display:none}
+
+#readerLink{margin-left:28px;color:var(--blue);background:var(--soft);border-radius:8px;padding:6px 13px;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+#readerLink:hover{box-shadow:inset 0 0 0 1px var(--blue)}
+.reader-links{display:flex;align-items:center;justify-content:space-between;margin:12px 0;color:var(--blue)}
+.reader-links a:hover,#comments .muted a{text-decoration:underline;text-underline-offset:4px}
+.signin h1,#comments small,.reply-controls small{overflow-wrap:anywhere}
+.signin h1+p{margin-top:10px}
+@media(max-width:950px){
+ #readerLink{margin-left:15px;padding:6px 10px;max-width:7em}
+ .tools{margin-left:15px;padding-left:12px}
+ nav{gap:20px}
+}
+@media(max-width:740px){
+ .top{height:auto;flex-wrap:wrap;padding-top:12px}
+ nav{order:4;width:100%;justify-content:space-between;height:44px}
+ #readerLink{margin-left:6px;font-size:13px}
+ .tools{margin-left:8px;border:0;padding:0}
+ .signin{margin:32px auto}
+ .signin input{font-size:16px}
 }
