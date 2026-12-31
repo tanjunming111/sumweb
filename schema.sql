@@ -383,6 +383,136 @@ end $$;
 revoke all on function public.manage_posts from public,anon;
 grant execute on function public.manage_posts to authenticated;
 -- This site has one owner. Store read state on the interaction itself.
+-- Approved submissions copy only public fields into posts. Store each
+-- submission as a separate version so replacing a draft cannot reset quota.
+alter table public.posts add column author_name text not null default '站长';
+create table journal_private.submissions (
+  id uuid primary key default gen_random_uuid(),
+  post_id text not null,
+  reader_id uuid not null references journal_private.readers(id),
+  nickname text not null,
+  title text not null check(length(title) between 1 and 60),
+  body text not null check(length(body) between 1 and 500),
+  category text not null check(category in ('随笔','思考','阅读','旅行')),
+  cover text not null check(cover in ('mountain','train','dusk','desk','lake','path','type')),
+  contact text not null check(length(contact) between 3 and 254),
+  note text not null check(length(note)<=300),
+  status text not null default 'pending' check(status in ('pending','approved','rejected','replaced')),
+  latest boolean not null default true,
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz
+);
+alter table journal_private.submissions enable row level security;
+revoke all on journal_private.submissions from public,anon,authenticated;
+create unique index latest_submission on journal_private.submissions(post_id) where latest;
+create index reader_submissions_time on journal_private.submissions(reader_id,created_at desc,id desc);
+create index submissions_queue on journal_private.submissions(created_at desc,id desc) where status='pending';
+create index submissions_history on journal_private.submissions(reviewed_at desc,id desc) where reviewed_at is not null;
+
+create function journal_private.my_submissions(token text, draft jsonb, version_id uuid, skip_rows int)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  account journal_private.readers%rowtype;
+  previous journal_private.submissions%rowtype;
+  daily int;
+  entries jsonb;
+  headline text;
+  content text;
+  address text;
+  memo text;
+  start_day timestamptz := date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai';
+begin
+  -- Serialize submissions for one account, including different browser sessions.
+  select r.* into account from journal_private.reader_sessions s
+    join journal_private.readers r on r.id=s.reader_id
+    where s.digest=sha256(convert_to(token,'UTF8')) and s.expires_at>now() and r.status='approved'
+    for update of r;
+  if not found then raise exception 'reader expired'; end if;
+  select count(*) into daily from journal_private.submissions
+    where reader_id=account.id and created_at>=start_day;
+  if draft is not null then
+    if daily>=3 then raise exception 'submission limit'; end if;
+    headline:=btrim(draft->>'title');
+    content:=btrim(replace(draft->>'body',E'\r\n',E'\n'));
+    address:=btrim(draft->>'contact');
+    memo:=btrim(coalesce(draft->>'note',''));
+    if headline is null or headline !~ '[^[:space:]]' or length(headline)>60 or content is null
+      or content !~ '[^[:space:]]' or length(content)>500 or length(memo)>300 then
+      raise exception 'invalid manuscript';
+    end if;
+    if address is null or length(address)>254 or not (
+      address ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' or
+      (address ~ '^[+]?[0-9() -]+$' and length(regexp_replace(address,'[^0-9]','','g')) between 7 and 15)
+    ) then raise exception 'invalid contact'; end if;
+    if version_id is not null then
+      select * into previous from journal_private.submissions
+        where id=version_id and reader_id=account.id and latest for update;
+      if not found then raise exception 'submission changed'; end if;
+      update journal_private.submissions set latest=false,
+        status=case when status='pending' then 'replaced' else status end where id=version_id;
+    end if;
+    insert into journal_private.submissions(post_id,reader_id,nickname,title,body,category,cover,contact,note)
+      values(coalesce(previous.post_id,gen_random_uuid()::text),account.id,account.nickname,headline,content,
+        draft->>'category',draft->>'cover',address,memo);
+    daily:=daily+1;
+  end if;
+  select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc,t.id desc),'[]'::jsonb) into entries from (
+    select s.id,s.title,s.body,s.category,s.cover,s.contact,s.note,s.status,s.created_at,s.reviewed_at,p.id as published
+      from journal_private.submissions s left join public.posts p on p.id=s.post_id
+      where s.reader_id=account.id and s.latest and (draft is not null or version_id is null or s.id=version_id)
+      order by s.created_at desc,s.id desc limit 21 offset greatest(0,skip_rows)
+  ) t;
+  return jsonb_build_object('entries',entries,'used',daily);
+end $$;
+create function public.my_submissions(token text,draft jsonb default null,version_id uuid default null,skip_rows int default 0)
+returns jsonb language sql security invoker set search_path='' as $$
+  select journal_private.my_submissions(token,draft,version_id,skip_rows)
+$$;
+revoke all on function journal_private.my_submissions,public.my_submissions from public,anon,authenticated;
+grant execute on function journal_private.my_submissions,public.my_submissions to anon;
+
+create function journal_private.review_submissions(history boolean, version_id uuid, decision text, skip_rows int)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  item journal_private.submissions%rowtype;
+  entries jsonb;
+  published public.posts%rowtype;
+begin
+  if not journal_private.is_author() then raise insufficient_privilege using message='author required'; end if;
+  if version_id is not null then
+    if decision is null or decision not in ('approved','rejected') then raise exception 'invalid decision'; end if;
+    update journal_private.submissions set status=decision,reviewed_at=now()
+      where id=version_id and status='pending' and latest returning * into item;
+    if not found then raise exception 'submission changed'; end if;
+    if decision='approved' then
+      insert into public.posts(id,title,category,date,summary,body,cover,author_name)
+      values(item.post_id,item.title,item.category,(now() at time zone 'Asia/Shanghai')::date,
+        left(regexp_replace(item.body,'[[:space:]]+',' ','g'),70),item.body,item.cover,item.nickname)
+      on conflict(id) do update set title=excluded.title,category=excluded.category,date=excluded.date,
+        summary=excluded.summary,body=excluded.body,cover=excluded.cover,revision=gen_random_uuid()
+        where posts.author_name=excluded.author_name
+      returning * into published;
+      if not found then raise exception 'submission changed'; end if;
+    end if;
+  end if;
+  select coalesce(jsonb_agg(to_jsonb(t) order by coalesce(t.reviewed_at,t.created_at) desc,t.id desc),'[]'::jsonb)
+    into entries from (
+      select s.id,s.nickname,s.title,s.category,s.body,s.cover,s.status,s.created_at,s.reviewed_at,
+        case when not history then s.contact end as contact,case when not history then s.note end as note,
+        p.id as published
+      from journal_private.submissions s left join public.posts p on p.id=s.post_id
+      where (not history and s.status='pending') or (history and s.reviewed_at is not null)
+      order by coalesce(s.reviewed_at,s.created_at) desc,s.id desc limit 21 offset greatest(0,skip_rows)
+    ) t;
+  return jsonb_build_object('entries',entries,'post',case when published.id is not null then to_jsonb(published) end);
+end $$;
+create function public.review_submissions(history boolean default false,version_id uuid default null,decision text default null,skip_rows int default 0)
+returns jsonb language sql security invoker set search_path='' as $$
+  select journal_private.review_submissions(history,version_id,decision,skip_rows)
+$$;
+revoke all on function journal_private.review_submissions,public.review_submissions from public,anon,authenticated;
+grant execute on function journal_private.review_submissions,public.review_submissions to authenticated;
+
 create function journal_private.inbox_status(kind text, seen_ids uuid[], mark_all boolean)
 returns jsonb language plpgsql security definer set search_path='' as $$
 begin
@@ -395,7 +525,8 @@ begin
   if mark_all or (kind='comments' and cardinality(seen_ids)>0) then
     update journal_private.comments set seen=true where not seen and (mark_all or id=any(seen_ids));
   end if;
-  return jsonb_build_object('pending',(select count(*) from journal_private.readers where status='pending'),
+  return jsonb_build_object('submissions',(select count(*) from journal_private.submissions where status='pending'),
+    'pending',(select count(*) from journal_private.readers where status='pending'),
     'likes',(select count(*) from journal_private.likes where not seen),
     'comments',(select count(*) from journal_private.comments where not seen));
 end $$;

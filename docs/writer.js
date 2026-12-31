@@ -1,6 +1,7 @@
-import { requests } from './accounts.js?v=6'
-import { openReply, replyContext } from './replies.js?v=6'
-import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=6'
+import { articleReview } from './submissions.js?v=7'
+import { requests } from './accounts.js?v=7'
+import { openReply, replyContext } from './replies.js?v=7'
+import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=7'
 
 function today() {
   const d = new Date()
@@ -65,6 +66,7 @@ export function writer(app,icon) {
   const [,,section,part]=location.hash.split('/')
   const inbox=section==='messages'
   const reviewing=section==='requests'
+  const moderating=section==='review'
   if(section==='edit'||section==='new') {
     const post=section==='edit'?articles.find(p=>p.id===part):null
     if(section==='edit' && !post) {
@@ -82,16 +84,17 @@ export function writer(app,icon) {
     })
     return
   }
-  document.title=(reviewing?'注册请求':inbox?'消息中心':'作者工作台')+' · 山间来信'
+  document.title=(moderating?'文章审核':reviewing?'注册请求':inbox?'消息中心':'作者工作台')+' · 山间来信'
   app.innerHTML=`<div class="studio">
     <div class="studio-head">
       <h1>作者工作台</h1>
       <button id="account">修改密码</button><span></span><button id="exit">退出登录</button>
     </div>
     <div class="studio-tabs">
-      <a href="#/write" ${inbox||reviewing?'':'aria-current="page"'}>${icon('file')}文章管理</a>
+      <a href="#/write" ${inbox||reviewing||moderating?'':'aria-current="page"'}>${icon('file')}文章管理</a>
       <a id="inboxLink" href="#/write/messages/likes" ${inbox?'aria-current="page"':''}>${icon('inbox')}消息中心<b class="unread" data-unread="total" hidden></b></a>
       <a id="requestsLink" href="#/write/requests" ${reviewing?'aria-current="page"':''}>${icon('readers')}注册请求<b class="unread" data-unread="pending" hidden></b></a>
+      <a id="reviewLink" href="#/write/review" ${moderating?'aria-current="page"':''}>${icon('list')}文章审核<b class="unread" data-unread="submissions" hidden></b></a>
       <a id="newPost" class="primary" href="#/write/new">${icon('plus')}${getDraft('draft')?'继续写作':'写文章'}</a>
     </div>
     <section id="panel"></section>
@@ -131,6 +134,7 @@ export function writer(app,icon) {
   }
   const signOutIfExpired=()=>{ if(!signedIn() && box.isConnected) signIn(app,icon) }
   const sync=watchInbox(app.querySelector('.studio'),signOutIfExpired)
+  if(moderating) return articleReview($('#panel'),icon,part==='history',signOutIfExpired,sync)
   if(reviewing) return requests($('#panel'),icon,part==='history',signOutIfExpired,sync)
   if(inbox) return messages($('#panel'),icon,part==='comments'?'comments':'likes',signOutIfExpired,sync)
   sync()
@@ -183,7 +187,7 @@ function library(panel,icon,checkLogin) {
       return `<li class="book" data-id="${p.id}">
         <input type="checkbox" aria-label="选择《${esc(p.title)}》" value="${p.id}">
         <a class="article-title" href="#/post/${p.id}" title="查看《${esc(p.title)}》">
-          <img src="assets/${p.cover}.webp" alt=""><b>${esc(p.title)}</b>
+          <img src="assets/${p.cover}.webp" alt=""><b>${esc(p.title)}${p.author_name && p.author_name!=='站长'?' · '+esc(p.author_name):''}</b>
           ${getDraft(draftKey(p.id))?'<small>草稿</small>':''}
         </a>
         <span class="book-category">${esc(p.category)}</span>
@@ -291,7 +295,7 @@ function watchInbox(studio,checkLogin) {
         const n=counts[badge.dataset.unread] || 0
         badge.hidden=n===0
         badge.textContent=n>99?'99+':String(n)
-        badge.setAttribute('aria-label',n+(badge.dataset.unread==='pending'?' 条注册申请':' 条未读消息'))
+        badge.setAttribute('aria-label',n+(badge.dataset.unread==='submissions'?' 篇待审核稿件':badge.dataset.unread==='pending'?' 条注册申请':' 条未读消息'))
       }
       const markAll=studio.querySelector('#markAll')
       if(markAll) markAll.hidden=counts.total===0

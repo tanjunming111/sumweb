@@ -1,7 +1,8 @@
-import { openReply, replyContext } from './replies.js?v=6'
-import { readerPage } from './accounts.js?v=6'
-import { readerName, signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=6'
-import { writer } from './writer.js?v=6'
+import { openReply, replyContext } from './replies.js?v=7'
+import { guide, contributor } from './submissions.js?v=7'
+import { readerPage } from './accounts.js?v=7'
+import { readerName, signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=7'
+import { writer } from './writer.js?v=7'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
@@ -29,7 +30,7 @@ const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24">${paths[name]}
 const url = post => '#/post/' + post.id
 const link = post => `<a class="hit" href="${url(post)}">${esc(post.title)}</a>`
 const cover = post => `<img src="assets/${post.cover}.webp" alt="">`
-const meta = post => `<div class="meta"><span>${esc(post.category)}</span><time datetime="${post.date}">${prettyDate(post.date)}</time></div>`
+const meta = post => `<div class="meta"><span>${esc(post.category)}</span><time datetime="${post.date}">${prettyDate(post.date)}</time><b class="byline">${esc(post.author_name || '站长')}</b></div>`
 let filter = '全部'
 let layout = read('view','grid')
 let featured
@@ -65,7 +66,7 @@ function home() {
   featured = articles.find(p => p.id === 'mountain') ?? articles[0]
   if (!featured) { app.innerHTML = '<p>还没有文章。</p>'; return }
   app.innerHTML = `<section class="hero">
-    <div class="eyebrow">${icon('feather')}精选文章</div>
+    <div class="eyebrow">${icon('feather')}精选文章 · ${esc(featured.author_name || '站长')}</div>
     <h1>${link(featured)}</h1><p>${esc(featured.summary)}</p>
     <a class="primary" href="${url(featured)}">阅读全文 ${icon('arrow')}</a>
   </section>
@@ -213,7 +214,7 @@ function archive() {
       const heading = year !== p.date.slice(0,4)
       year = p.date.slice(0,4)
       return `${heading?`<h2 class="year">${year}</h2>`:''}
-        <div class="archive-row"><time>${p.date.slice(5)}</time>${link(p)}<small>${esc(p.category)}</small></div>`
+        <div class="archive-row"><time>${p.date.slice(5)}</time><div>${link(p)}<small class="archive-author">${esc(p.author_name || '站长')}</small></div><small>${esc(p.category)}</small></div>`
     }).join('')}</div>`
 }
 
@@ -229,7 +230,7 @@ function about() {
 const finder = $('#finder')
 function search() {
   const term = $('#finder input').value.trim().toLowerCase()
-  const items = articles.filter(p => [p.title,p.summary,p.body,p.category].some(s=>s.toLowerCase().includes(term)))
+  const items = articles.filter(p => [p.title,p.summary,p.body,p.category,p.author_name || '站长'].some(s=>s.toLowerCase().includes(term)))
   $('#results').innerHTML = items.map(p => `<a href="${url(p)}"><span>${esc(p.title)}</span><small>${p.category}</small></a>`).join('') || '<p class="muted">没有找到相关文章，换个词试试。</p>'
 }
 function openSearch() {
@@ -288,7 +289,7 @@ app.addEventListener('click',async e=>{
 function route() {
   const [,page='',id,part] = location.hash.split('/')
   const post = page==='post' && articles.find(p=>p.id===id)
-  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台',account:'读者账号'})[page]
+  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台',account:'读者账号',guide:'使用文档',submit:'我的投稿'})[page]
   document.title = title ? title+' · 山间来信' : '山间来信'
   document.querySelectorAll('nav a').forEach(a=>{
     if (a.hash==='#/'+page) a.setAttribute('aria-current','page')
@@ -296,7 +297,9 @@ function route() {
   })
   if (finder.open) finder.close()
   $('#readerLink').hidden=signedIn()
-  if (page==='account') readerPage(app,id==='register',icon)
+  if (page==='guide') guide(app,icon)
+  else if (page==='submit') contributor(app,icon,id,part)
+  else if (page==='account') readerPage(app,id==='register',icon)
   else if (page==='write') writer(app,icon)
   else if (page==='archive') archive()
   else if (page==='about') about()

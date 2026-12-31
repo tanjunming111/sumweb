@@ -211,8 +211,8 @@
 .quick-edit{display:inline-flex;align-self:center;gap:4px;align-items:center;color:var(--muted);flex:none}
 @media(max-width:560px){.quick-edit{align-self:flex-start;font-size:13px!important}.quick-edit svg{display:none}}
 .unread{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border-radius:16px;color:white;background:#cf3936;font:600 12px/1 Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
-.studio :is(#inboxLink,#requestsLink){position:relative}
-:is(#inboxLink,#requestsLink) .unread{position:absolute;top:5px;left:calc(100% - 3px);box-shadow:0 0 0 2px var(--paper)}
+.studio :is(#inboxLink,#requestsLink,#reviewLink){position:relative}
+:is(#inboxLink,#requestsLink,#reviewLink) .unread{position:absolute;top:5px;left:calc(100% - 3px);box-shadow:0 0 0 2px var(--paper)}
 .feed-tools{flex-wrap:wrap;row-gap:5px}
 .feed-tools a:has(.unread:not([hidden]))>span{display:none}
 .event-links [data-reply]{margin-left:auto;flex:none;color:var(--blue)}
@@ -229,7 +229,7 @@
  .event-art,.event-text:has(.reply-form)~.quick-edit{display:none}
  .event-links a{flex-basis:100%}
  .event-links [data-reply]{margin-left:0}
- :is(#inboxLink,#requestsLink) .unread{top:2px}
+ :is(#inboxLink,#requestsLink,#reviewLink) .unread{top:2px}
 }
 @media(max-width:480px){
  .feed-tools a svg{display:none}
@@ -265,9 +265,53 @@
 }
 @media(max-width:560px){
  .studio-tabs{gap:14px}
- .studio-tabs :is(#inboxLink,#requestsLink) .unread{left:auto;right:-10px;top:-5px;height:16px;min-width:16px;font-size:10px}
+ .studio-tabs :is(#inboxLink,#requestsLink,#reviewLink) .unread{left:auto;right:-10px;top:-5px;height:16px;min-width:16px;font-size:10px}
 }
 @media(max-width:380px){
  .studio-tabs{gap:11px}
  .studio-tabs a:not(.primary){font-size:13px}
 }
+.feed-tools>#refresh,.quota-bar #refresh{margin-left:auto}
+.submissions{max-width:920px;margin-inline:auto}
+.quota-bar,.submission-top{display:flex;align-items:center;gap:12px}
+.quota-bar{margin:18px 0;color:var(--muted);font-size:14px}
+.submission-top{justify-content:space-between;margin-bottom:8px}
+.submission-top h2{font-size:22px;overflow-wrap:anywhere}
+.submission-top .decision{font-size:13px;flex:none}
+.manuscript{padding:22px 0;overflow-wrap:anywhere}
+.manuscript+.manuscript{border-top:var(--border)}
+.private-note,.private-fields{background:var(--soft);padding:18px;border-radius:10px;margin:16px 0;font-size:14px}
+.private-note p{white-space:pre-wrap;margin-top:5px}
+.private-fields h2{font-size:20px}
+.private-fields .muted{margin:5px 0;font-size:14px}
+.private-fields label{display:block;margin:14px 0}
+.private-fields input,#draft .private-fields textarea{margin-top:5px;display:block;width:100%;background:var(--field);border:var(--border);border-radius:7px;padding:10px;font-size:16px;line-height:1.6;min-height:0}
+.review-controls{justify-content:flex-end;margin-top:14px}
+.review-controls a:not(.primary){margin-right:auto;color:var(--blue)}
+.review-controls [data-verdict=rejected],#count.over{color:var(--red)}
+.review-copy summary{cursor:pointer;color:var(--blue);padding:10px 0}
+.review-copy img{width:150px;height:90px;object-fit:cover;border-radius:8px}
+.review-copy .prose{font-size:16px;max-width:720px;overflow-wrap:anywhere}
+.signature{overflow-wrap:anywhere}
+.submissions .meta-fields{flex-wrap:wrap}
+.submissions #draft textarea[name=body],.submissions #render{min-height:280px}
+.submissions .draft-tools a{margin-left:auto}
+@media(max-width:800px){
+ .studio-tabs{gap:26px}
+ .studio-tabs a svg{display:none}
+ .studio-tabs a:not(.primary){font-size:14px}
+}
+@media(max-width:610px){
+ .studio-tabs{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:8px;padding-top:4px}
+ .studio-tabs .primary{grid-row:1;grid-column:1/-1;margin:0 0 8px auto;height:34px}
+ .studio-tabs :is(#inboxLink,#requestsLink,#reviewLink) .unread{left:auto;right:-7px;top:-6px;height:16px;min-width:16px;font-size:10px}
+ .private-fields{padding:12px}
+ .submission-top h2{font-size:19px}
+ .submissions .studio-head{flex-wrap:wrap}
+ .submissions .studio-head .primary{padding:0 10px}
+ .submissions .writing-bar h1{display:none}
+ .submissions .writing-bar #publish{margin-left:auto}
+ .review-controls{gap:9px}
+ .review-controls .primary{padding:0 10px}
+}
+@media(max-width:365px){.studio-tabs a:not(.primary){font-size:13px}}

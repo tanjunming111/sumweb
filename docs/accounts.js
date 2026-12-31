@@ -1,4 +1,4 @@
-import { clearExpiredReader, signedIn, readerName, readerAccess, readerLogout, reviewReaders, escapeText as esc, notify } from './store.js?v=6'
+import { clearExpiredReader, signedIn, readerName, readerAccess, readerLogout, reviewReaders, escapeText as esc, notify } from './store.js?v=7'
 
 export function readerPage(app,register,icon) {
   if(signedIn()) {
@@ -9,7 +9,7 @@ export function readerPage(app,register,icon) {
   if(readerName()) {
     app.innerHTML=`<section class="page signin"><h1>${esc(readerName())}</h1>
       <p>已登录读者账号。你的点赞和评论会跟随账号。</p>
-      <button class="primary">退出登录</button><a class="back" href="#/">← 返回首页</a></section>`
+      <a class="view-link" href="#/submit">查看我的投稿或写文章 →</a><button class="primary">退出登录</button><a class="back" href="#/">← 返回首页</a></section>`
     app.querySelector('button').onclick=()=>{
       readerLogout().catch(()=>notify('本机已退出，远程会话注销未确认'))
       location.hash='#/'

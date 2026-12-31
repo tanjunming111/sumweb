@@ -26,11 +26,13 @@ if (!/^[a-f0-9]{64}$/.test(reader)) {
 // The site shares its Pages origin with other projects. Keep author credentials in memory.
 let session = null
 let member=null
+export const readerDrafts=new Map()
 export function clearExpiredReader() {
   if(member?.expired) setMember(null)
 }
 export function readerName() { return member?.nickname || '' }
 function setMember(value) {
+  readerDrafts.clear()
   member=value
   document.querySelector('#readerLink').textContent=member?.nickname || '登录 / 注册'
   for(const id of Object.keys(stats)) delete stats[id]
@@ -45,6 +47,10 @@ async function request(path,{method='GET',data,token,headers={}}={}) {
   }).catch(()=>{throw new Error('网络连接失败，请重试')})
   const result = await response.text()
   if (!response.ok) {
+    if (result.includes('submission limit')) throw new Error('今天已投稿 3 次，请在北京时间次日零点后再试')
+    if (result.includes('submission changed')) throw new Error('稿件已被修改或处理，请返回列表刷新')
+    if (result.includes('invalid manuscript')) throw new Error('请检查标题、正文和备注的长度')
+    if (result.includes('invalid contact')) throw new Error('请填写正确的电话号码或邮箱地址')
     if (result.includes('reader expired')) {
       if (member && member.token===data?.token) member.expired=true
       throw new Error('读者登录已过期，请重新登录')
@@ -217,4 +223,25 @@ export async function reviewReaders(queue,page,requestId=null,decision=null) {
   return request('/rest/v1/rpc/review_readers',{
     method:'POST',token:await accessToken(),data:{queue,skip_rows:page*20,request_id:requestId,decision}
   })
+}
+
+export async function mySubmissions(page=0,versionId=null,draft=null) {
+  const active=member
+  if(!active || active.expired) throw new Error('请先登录读者账号')
+  const result=await request('/rest/v1/rpc/my_submissions',{
+    method:'POST',data:{token:active.token,version_id:versionId,draft,skip_rows:page*20}
+  })
+  if(active!==member) throw new Error('读者账号已切换，请重新打开投稿页')
+  return result
+}
+
+export async function reviewSubmissions(history,page,versionId=null,decision=null) {
+  const result=await request('/rest/v1/rpc/review_submissions',{
+    method:'POST',token:await accessToken(),data:{history,version_id:versionId,decision,skip_rows:page*20}
+  })
+  if(result.post) {
+    articles=articles.filter(p=>p.id!==result.post.id)
+    articles.unshift(result.post)
+  }
+  return result
 }
