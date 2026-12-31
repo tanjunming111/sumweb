@@ -1,5 +1,5 @@
 import { signedIn, readerName, clearExpiredReader, readerDrafts, mySubmissions, reviewSubmissions,
-  categories, covers, escapeText as esc, markdown, notify } from './store.js?v=7'
+  categories, covers, escapeText as esc, markdown, notify } from './store.js?v=9'
 
 const lengthOf=s=>Array.from(s.trim()).length
 const dateOf=s=>new Date(s).toLocaleString('zh-CN',{hour12:false})
@@ -15,6 +15,8 @@ export function guide(app,icon) {
       <a class="primary" href="#/submit">进入投稿页 ${icon('arrow')}</a>
     </div>
     <div class="prose">
+      <h2>怎样向作者提问？</h2>
+      <p>打开<a href="#/faq">FAQ</a>，填写昵称和问题即可提交。登录后会自动使用账号昵称。审核通过后，昵称、问题和作者回复会一起公开，请勿填写私人信息。</p>
       <h2>怎样开始投稿？</h2>
       <p>读者账号目前都是普通用户。先用昵称、邮箱和密码<a href="#/account/register">注册</a>，等站长通过申请后，用这三项资料<a href="#/account">登录</a>。账号只需审核一次。未登录也能阅读、点赞、评论和回复。</p>
       <p>在顶部点击「投稿」，选择「写文章」。可以直接编辑，也可以导入 1 MB 以内的 UTF-8 纯文本或 Markdown 文件。首行用「# 标题」时会自动提取标题。选择分类和封面，点击「预览」检查排版。</p>

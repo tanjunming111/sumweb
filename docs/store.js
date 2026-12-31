@@ -47,6 +47,11 @@ async function request(path,{method='GET',data,token,headers={}}={}) {
   }).catch(()=>{throw new Error('网络连接失败，请重试')})
   const result = await response.text()
   if (!response.ok) {
+    if (result.includes('faq changed')) throw new Error('这条问答已在别处修改，请刷新后再审核')
+    if (result.includes('faq rate limit')) throw new Error('提问过于频繁，请稍后再试')
+    if (result.includes('invalid question')) throw new Error('请填写 1～1000 字的问题')
+    if (result.includes('invalid nickname')) throw new Error('请填写 1～24 字的昵称')
+    if (result.includes('invalid faq reply')) throw new Error('请填写 1～3000 字的回复后再公开')
     if (result.includes('submission limit')) throw new Error('今天已投稿 3 次，请在北京时间次日零点后再试')
     if (result.includes('submission changed')) throw new Error('稿件已被修改或处理，请返回列表刷新')
     if (result.includes('invalid manuscript')) throw new Error('请检查标题、正文和备注的长度')
@@ -222,6 +227,28 @@ export async function readerLogout() {
 export async function reviewReaders(queue,page,requestId=null,decision=null) {
   return request('/rest/v1/rpc/review_readers',{
     method:'POST',token:await accessToken(),data:{queue,skip_rows:page*20,request_id:requestId,decision}
+  })
+}
+
+export async function askFaq(nick,question) {
+  if(member?.expired) throw new Error('读者登录已过期，请重新登录')
+  return request('/rest/v1/rpc/ask_faq',{
+    method:'POST',token:signedIn()?await accessToken():null,
+    data:{token:member?.token || reader,nick:member || signedIn()?null:nick,question}
+  })
+}
+
+export async function faqPage(queue,cursor) {
+  return request('/rest/v1/rpc/faq_page',{
+    method:'POST',token:queue?await accessToken():null,
+    data:{queue,before_time:cursor?.created_at ?? null,before_id:cursor?.id ?? null}
+  })
+}
+
+export async function reviewFaq(item,decision,reply) {
+  return request('/rest/v1/rpc/review_faq',{
+    method:'POST',token:await accessToken(),
+    data:{question_id:item.id,expected_revision:item.revision,decision,reply}
   })
 }
 

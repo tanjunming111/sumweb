@@ -1,8 +1,9 @@
-import { openReply, replyContext } from './replies.js?v=7'
-import { guide, contributor } from './submissions.js?v=7'
-import { readerPage } from './accounts.js?v=7'
-import { readerName, signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=7'
-import { writer } from './writer.js?v=7'
+import { openReply, replyContext } from './replies.js?v=9'
+import { guide, contributor } from './submissions.js?v=9'
+import { readerPage } from './accounts.js?v=9'
+import { readerName, signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=9'
+import { writer } from './writer.js?v=9'
+import { faq } from './faq.js?v=9'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
@@ -288,7 +289,7 @@ app.addEventListener('click',async e=>{
 function route() {
   const [,page='',id,part] = location.hash.split('/')
   const post = page==='post' && articles.find(p=>p.id===id)
-  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台',account:'读者账号',guide:'使用文档',submit:'我的投稿'})[page]
+  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台',account:'读者账号',guide:'使用文档',faq:'FAQ',submit:'我的投稿'})[page]
   document.title = title ? title+' · 山间来信' : '山间来信'
   document.querySelectorAll('nav a').forEach(a=>{
     if (a.hash==='#/'+page) a.setAttribute('aria-current','page')
@@ -297,6 +298,7 @@ function route() {
   if (finder.open) finder.close()
   $('#readerLink').hidden=signedIn()
   if (page==='guide') guide(app,icon)
+  else if (page==='faq') faq(app,icon)
   else if (page==='submit') contributor(app,icon,id,part)
   else if (page==='account') readerPage(app,id==='register',icon)
   else if (page==='write') writer(app,icon)

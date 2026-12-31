@@ -1,4 +1,4 @@
-import { clearExpiredReader, signedIn, readerName, readerAccess, readerLogout, reviewReaders, escapeText as esc, notify } from './store.js?v=7'
+import { clearExpiredReader, signedIn, readerName, readerAccess, readerLogout, reviewReaders, escapeText as esc, notify } from './store.js?v=9'
 
 export function readerPage(app,register,icon) {
   if(signedIn()) {

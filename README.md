@@ -25,6 +25,12 @@
 - 使用读者账号时，评论和回复显示注册昵称与读者标记，站长可查看点赞者昵称。跨设备登录后可撤销自己账号的互动。访客互动保留在原浏览器身份下。
 - 点击顶部昵称可退出登录。读者会话令牌只保存在当前页面内存里，刷新页面需重新登录。服务端会话最多保留 12 小时。
 
+## FAQ 读者问答
+
+- [FAQ](https://tanjunming111.github.io/sumweb/#/faq) 对所有人开放。访客填写昵称，登录后由服务端确定账号昵称。问题上限 1000 字。同一身份每 12 秒可提交一次，全站每分钟最多 40 次。
+- 站长在 [FAQ 审核](https://tanjunming111.github.io/sumweb/#/write/faq/pending) 的「待审核」「审核通过」「审核未通过」之间调整状态。各栏和公开页均按提问时间倒序，每次加载 20 条。通过时须填写回复，最多 3000 字。站长可随时更新公开回复，或将问答转回待审核、审核未通过，保留回复并撤下公开内容。已打开的页面可点「刷新」获取最新状态。
+- 私有表 `journal_private.faq` 保存问答，`ask_faq` 受理提问，`faq_page` 仅允许站长指定审核队列，`review_faq` 校验站长会话和版本，防止覆盖其他窗口的修改。
+
 ## 普通用户投稿
 
 - 从首页的[使用文档](https://tanjunming111.github.io/sumweb/#/guide)可查看详细规则。已通过注册审核的读者登录后打开[我的投稿](https://tanjunming111.github.io/sumweb/#/submit)，可编辑、导入、预览、导出、送审并查询结果。
@@ -49,6 +55,7 @@
 - docs/store.js 调用 Auth 和 REST API、保存本机草稿并处理 Markdown。浏览器仅使用可公开的 publishable key。
 - docs/submissions.js 管理使用文档、投稿编辑器、稿件列表和站长文章审核。
 - docs/accounts.js 管理读者注册、登录和站长审核。
+- docs/faq.js 管理公开问答、提问和站长审核。
 - docs/writer.js 管理登录、文章编辑、消息中心和发布。docs/replies.js 为文章页和消息中心提供回复表单。
 - [schema.sql](schema.sql) 是空库结构快照，不含用户、文章或凭据。勿在现有项目重复执行。迁移新项目时需另外在私有 owner 表中指定已验证的作者 ID。
 - Markdown 使用本地 Marked 和 DOMPurify，许可文件位于 docs/vendor。[配图说明](ASSETS.md) 记录了插画的生成提示词与资源位置。
@@ -60,4 +67,11 @@
 ```sh
 npm install --prefix tests --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.3.14
 node tests/studio-db.cjs
+```
+
+数据库测试也覆盖 FAQ 身份校验、分页、审核状态切换、公开范围和版本冲突。安装 Edge 后可用以下命令测试 FAQ 界面。浏览器请求均由测试拦截，无需真实账号。
+
+```sh
+npm install --prefix tests --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.3.14 playwright-core@1.66.1
+node tests/faq-ui.cjs
 ```

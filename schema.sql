@@ -513,7 +513,114 @@ $$;
 revoke all on function journal_private.review_submissions,public.review_submissions from public,anon,authenticated;
 grant execute on function journal_private.review_submissions,public.review_submissions to authenticated;
 
-create function journal_private.inbox_status(kind text, seen_ids uuid[], mark_all boolean)
+-- FAQ. Only the moderation API can return unpublished questions or draft replies.
+create table journal_private.faq (
+  id uuid primary key default gen_random_uuid(),
+  nickname text not null check (length(nickname) between 1 and 24),
+  identity_kind text not null check (identity_kind in ('guest','reader','owner')),
+  question text not null check (length(question) between 1 and 1000),
+  answer text not null default '' check (length(answer)<=3000),
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  created_at timestamptz not null default now(),
+  revision uuid not null default gen_random_uuid(),
+  check (status<>'approved' or answer ~ '[^[:space:]　]')
+);
+create index faq_queue on journal_private.faq(status,created_at desc,id desc);
+alter table journal_private.faq enable row level security;
+revoke all on journal_private.faq from public,anon,authenticated;
+
+create function journal_private.ask_faq(token text,nick text,question text)
+returns void language plpgsql security definer set search_path='' as $$
+declare
+  kind text;
+  who text;
+begin
+  question:=btrim(question);
+  if question is null or length(question)>1000 or question !~ '[^[:space:]　]' then
+    raise exception 'invalid question';
+  end if;
+  if auth.uid() is not null then
+    if not journal_private.is_author() then raise insufficient_privilege using message='author required'; end if;
+    kind:='owner';
+    who:='owner';
+    nick:='站长';
+  elsif token ~ '^member[.][0-9a-f]{64}$' then
+    select r.nickname,r.id::text into nick,who from journal_private.reader_sessions s
+      join journal_private.readers r on r.id=s.reader_id
+      where s.digest=sha256(convert_to(token,'UTF8')) and s.expires_at>now() and r.status='approved';
+    if not found then raise exception 'reader expired'; end if;
+    kind:='reader';
+  elsif token ~ '^[0-9a-f]{64}$' then
+    kind:='guest';
+    who:=token;
+    nick:=btrim(nick);
+    if nick is null or length(nick)>24 or nick !~ '[^[:space:]　]' or nick ~ '[[:cntrl:]]' then
+      raise exception 'invalid nickname';
+    end if;
+    if nick in ('站长','作者') then raise exception 'reserved nickname'; end if;
+  else raise exception 'invalid reader';
+  end if;
+  if journal_private.throttled('faq:'||who,1,interval '12 seconds')
+    or journal_private.throttled('faq',40,interval '1 minute') then
+    raise exception 'faq rate limit';
+  end if;
+  insert into journal_private.faq(nickname,identity_kind,question) values(nick,kind,question);
+end $$;
+create function public.ask_faq(token text,nick text,question text)
+returns void language sql security invoker set search_path='' as $$
+  select journal_private.ask_faq(token,nick,question)
+$$;
+revoke all on function journal_private.ask_faq,public.ask_faq from public,anon,authenticated;
+grant execute on function journal_private.ask_faq,public.ask_faq to anon,authenticated;
+
+-- A null queue is always the public feed, including for the signed-in author.
+create function journal_private.faq_page(queue text,before_time timestamptz,before_id uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+  if queue is not null and not journal_private.is_author() then
+    raise insufficient_privilege using message='author required';
+  end if;
+  return coalesce((select jsonb_agg(to_jsonb(item) order by item.created_at desc,item.id desc)
+    from (
+      select id,nickname,identity_kind,question,answer,created_at,
+        case when queue is not null then revision end as revision
+      from journal_private.faq
+      where status=coalesce(queue,'approved')
+        and (before_time is null or (created_at,id)<(before_time,before_id))
+      order by created_at desc,id desc limit 21
+    ) item),'[]'::jsonb);
+end $$;
+create function public.faq_page(queue text default null,before_time timestamptz default null,before_id uuid default null)
+returns jsonb language sql stable security invoker set search_path='' as $$
+  select journal_private.faq_page(queue,before_time,before_id)
+$$;
+revoke all on function journal_private.faq_page,public.faq_page from public,anon,authenticated;
+grant execute on function journal_private.faq_page,public.faq_page to anon,authenticated;
+
+create function journal_private.review_faq(question_id uuid,expected_revision uuid,decision text,reply text)
+returns uuid language plpgsql security definer set search_path='' as $$
+declare
+  next_revision uuid;
+begin
+  if not journal_private.is_author() then raise insufficient_privilege using message='author required'; end if;
+  reply:=btrim(coalesce(reply,''));
+  if decision is null or decision not in ('pending','approved','rejected') then raise exception 'invalid decision'; end if;
+  if length(reply)>3000 or (decision='approved' and reply !~ '[^[:space:]　]') then
+    raise exception 'invalid faq reply';
+  end if;
+  update journal_private.faq set status=decision,answer=reply,revision=gen_random_uuid()
+    where id=question_id and revision=expected_revision returning revision into next_revision;
+  if not found then raise exception 'faq changed'; end if;
+  return next_revision;
+end $$;
+create function public.review_faq(question_id uuid,expected_revision uuid,decision text,reply text)
+returns uuid language sql security invoker set search_path='' as $$
+  select journal_private.review_faq(question_id,expected_revision,decision,reply)
+$$;
+revoke all on function journal_private.review_faq,public.review_faq from public,anon,authenticated;
+grant execute on function journal_private.review_faq,public.review_faq to authenticated;
+
+create or replace function journal_private.inbox_status(kind text, seen_ids uuid[], mark_all boolean)
 returns jsonb language plpgsql security definer set search_path='' as $$
 begin
   if not journal_private.is_author() then
@@ -526,6 +633,7 @@ begin
     update journal_private.comments set seen=true where not seen and (mark_all or id=any(seen_ids));
   end if;
   return jsonb_build_object('submissions',(select count(*) from journal_private.submissions where status='pending'),
+    'faq',(select count(*) from journal_private.faq where status='pending'),
     'pending',(select count(*) from journal_private.readers where status='pending'),
     'likes',(select count(*) from journal_private.likes where not seen),
     'comments',(select count(*) from journal_private.comments where not seen));

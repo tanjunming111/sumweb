@@ -211,8 +211,8 @@
 .quick-edit{display:inline-flex;align-self:center;gap:4px;align-items:center;color:var(--muted);flex:none}
 @media(max-width:560px){.quick-edit{align-self:flex-start;font-size:13px!important}.quick-edit svg{display:none}}
 .unread{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border-radius:16px;color:white;background:#cf3936;font:600 12px/1 Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
-.studio :is(#inboxLink,#requestsLink,#reviewLink){position:relative}
-:is(#inboxLink,#requestsLink,#reviewLink) .unread{position:absolute;top:5px;left:calc(100% - 3px);box-shadow:0 0 0 2px var(--paper)}
+.studio :is(#inboxLink,#requestsLink,#reviewLink,#faqLink){position:relative}
+:is(#inboxLink,#requestsLink,#reviewLink,#faqLink) .unread{position:absolute;top:5px;left:calc(100% - 3px);box-shadow:0 0 0 2px var(--paper)}
 .feed-tools{flex-wrap:wrap;row-gap:5px}
 .feed-tools a:has(.unread:not([hidden]))>span{display:none}
 .event-links [data-reply]{margin-left:auto;flex:none;color:var(--blue)}
@@ -229,7 +229,7 @@
  .event-art,.event-text:has(.reply-form)~.quick-edit{display:none}
  .event-links a{flex-basis:100%}
  .event-links [data-reply]{margin-left:0}
- :is(#inboxLink,#requestsLink,#reviewLink) .unread{top:2px}
+ :is(#inboxLink,#requestsLink,#reviewLink,#faqLink) .unread{top:2px}
 }
 @media(max-width:480px){
  .feed-tools a svg{display:none}
@@ -265,7 +265,7 @@
 }
 @media(max-width:560px){
  .studio-tabs{gap:14px}
- .studio-tabs :is(#inboxLink,#requestsLink,#reviewLink) .unread{left:auto;right:-10px;top:-5px;height:16px;min-width:16px;font-size:10px}
+ .studio-tabs :is(#inboxLink,#requestsLink,#reviewLink,#faqLink) .unread{left:auto;right:-10px;top:-5px;height:16px;min-width:16px;font-size:10px}
 }
 @media(max-width:380px){
  .studio-tabs{gap:11px}
@@ -296,15 +296,15 @@
 .submissions .meta-fields{flex-wrap:wrap}
 .submissions #draft textarea[name=body],.submissions #render{min-height:280px}
 .submissions .draft-tools a{margin-left:auto}
-@media(max-width:800px){
+@media(max-width:920px){
  .studio-tabs{gap:26px}
  .studio-tabs a svg{display:none}
  .studio-tabs a:not(.primary){font-size:14px}
 }
-@media(max-width:610px){
- .studio-tabs{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:8px;padding-top:4px}
+@media(max-width:700px){
+ .studio-tabs{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;gap:8px;padding-top:4px}
  .studio-tabs .primary{grid-row:1;grid-column:1/-1;margin:0 0 8px auto;height:34px}
- .studio-tabs :is(#inboxLink,#requestsLink,#reviewLink) .unread{left:auto;right:-7px;top:-6px;height:16px;min-width:16px;font-size:10px}
+ .studio-tabs :is(#inboxLink,#requestsLink,#reviewLink,#faqLink) .unread{left:auto;right:-7px;top:-6px;height:16px;min-width:16px;font-size:10px}
  .private-fields{padding:12px}
  .submission-top h2{font-size:19px}
  .submissions .studio-head{flex-wrap:wrap}
@@ -315,3 +315,18 @@
  .review-controls .primary{padding:0 10px}
 }
 @media(max-width:365px){.studio-tabs a:not(.primary){font-size:13px}}
+.faq-review>.muted{margin-top:16px}
+.faq-actions{justify-content:flex-end;margin-top:14px;gap:20px}
+.faq-actions [data-state=pending]{color:var(--blue)}
+@media(max-width:445px){
+ .studio-tabs{grid-template-columns:repeat(3,1fr);gap:6px 0}
+ .studio-tabs a:not(.primary){justify-self:center;padding:9px 0}
+ .studio-tabs .primary{grid-column:3;grid-row:2;justify-self:center;margin:0;font-size:13px;padding:0 10px}
+ .faq-review .feed-tools{gap:6px;justify-content:space-between}
+ .faq-review .feed-tools a{font-size:13px}
+ .faq-review #refresh{margin:0;font-size:13px}
+ .faq-review #refresh svg{display:none}
+ .faq-actions{gap:12px}
+ .faq-actions button{font-size:13px}
+ .faq-actions .primary{padding:0 10px}
+}
