@@ -33,7 +33,6 @@ const cover = post => `<img src="assets/${post.cover}.webp" alt="">`
 const meta = post => `<div class="meta"><span>${esc(post.category)}</span><time datetime="${post.date}">${prettyDate(post.date)}</time><b class="byline">${esc(post.author_name || '站长')}</b></div>`
 let filter = '全部'
 let layout = read('view','grid')
-let featured
 let first=true
 
 function heart(post, detail = false) {
@@ -54,7 +53,7 @@ function card(post) {
 }
 
 function showCards() {
-  const items = articles.filter(p => filter === '全部' ? p !== featured : p.category === filter)
+  const items = filter === '全部' ? articles : articles.filter(p => p.category === filter)
   $('#cards').className = layout
   $('#cards').innerHTML = items.map(card).join('') || '<p class="muted">这个分类还没有文章。</p>'
   document.querySelectorAll('[data-filter],[data-layout]').forEach(b => {
@@ -63,7 +62,7 @@ function showCards() {
 }
 
 function home() {
-  featured = articles.find(p => p.id === 'mountain') ?? articles[0]
+  const featured = articles.find(p => p.id === 'mountain') ?? articles[0]
   if (!featured) { app.innerHTML = '<p>还没有文章。</p>'; return }
   app.innerHTML = `<section class="hero">
     <div class="eyebrow">${icon('feather')}精选文章 · ${esc(featured.author_name || '站长')}</div>
