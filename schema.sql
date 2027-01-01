@@ -133,7 +133,36 @@ returns boolean language sql set search_path='' as $$
 $$;
 revoke all on function journal_private.throttled from public,anon,authenticated;
 
-create function journal_private.reader_access(operation text, nick text, mail text, passphrase text)
+-- Public profiles use stable author IDs. The owner has a fixed "owner" route.
+alter table journal_private.owner add column bio text not null default '' check(length(bio)<=500);
+alter table journal_private.readers
+  add column bio text not null default '' check(length(bio)<=500),
+  add column renamed_on date,
+  add column password_on date;
+create index readers_login_name on journal_private.readers(nickname,created_at desc);
+
+alter table public.posts
+  add column author_id uuid references journal_private.readers(id),
+  add column visibility text not null default 'public' check(visibility in ('public','members','owner'));
+create index posts_by_author on public.posts(author_id,date desc,id);
+grant insert(visibility),update(visibility) on public.posts to authenticated;
+alter policy read_posts on public.posts using (visibility='public');
+create policy owner_read_posts on public.posts for select to authenticated using ((select journal_private.is_author()));
+
+-- Only the server-side login handler may look up the single owner's Auth address.
+create function journal_private.owner_login_email() returns text
+language plpgsql security definer set search_path='' as $$
+begin
+  if journal_private.throttled('owner-login',12,interval '5 minutes') then return null; end if;
+  return (select u.email from auth.users u join journal_private.owner o on o.user_id=u.id);
+end $$;
+create function public.owner_login_email() returns text
+language sql security invoker set search_path='' as $$select journal_private.owner_login_email()$$;
+revoke all on function journal_private.owner_login_email,public.owner_login_email from public,anon,authenticated;
+grant usage on schema journal_private to service_role;
+grant execute on function journal_private.owner_login_email,public.owner_login_email to service_role;
+
+create or replace function journal_private.reader_access(operation text, nick text, mail text, passphrase text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   account journal_private.readers%rowtype;
@@ -145,13 +174,14 @@ begin
   mail:=lower(btrim(mail));
   if operation is null or operation not in ('register','login')
     or nick is null or length(nick) not between 1 and 24 or nick ~ '[[:cntrl:]]' or nick in ('站长','作者','匿名读者')
-    or mail is null or length(mail)>254 or mail !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
+    or nick !~ '[^[:space:]　]'
+    or (operation='register' and (mail is null or length(mail)>254 or mail !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'))
     or passphrase is null or length(passphrase)<8 or octet_length(passphrase)>72 then
     return '{"status":"invalid"}';
   end if;
   if journal_private.throttled(operation,case when operation='register' then 20 else 120 end,interval '1 minute')
     or journal_private.throttled(operation||':ip:'||addr,case when operation='register' then 5 else 30 end,interval '5 minutes')
-    or journal_private.throttled(operation||':mail:'||mail,8,interval '5 minutes') then
+    or journal_private.throttled(operation||':'||case when operation='register' then mail else lower(nick) end,8,interval '5 minutes') then
     return '{"status":"limited"}';
   end if;
   delete from journal_private.reader_attempts where until_at<now();
@@ -163,7 +193,8 @@ begin
     if not found then return '{"status":"duplicate"}'; end if;
     return '{"status":"pending"}';
   end if;
-  select * into account from journal_private.readers where email=mail order by created_at desc,id desc limit 1;
+  select * into account from journal_private.readers where nickname=nick
+    order by (status<>'rejected') desc,created_at desc,id desc limit 1 for update;
   hashed:=extensions.crypt(passphrase,coalesce(account.password_hash,extensions.gen_salt('bf',11)));
   if account.id is null or hashed is distinct from account.password_hash or account.nickname<>nick then
     return '{"status":"invalid"}';
@@ -172,7 +203,7 @@ begin
   secret:='member.'||encode(extensions.gen_random_bytes(32),'hex');
   insert into journal_private.reader_sessions(digest,reader_id)
     values(sha256(convert_to(secret,'UTF8')),account.id);
-  return jsonb_build_object('status','approved','nickname',account.nickname,'token',secret);
+  return jsonb_build_object('status','approved','nickname',account.nickname,'id',account.id,'token',secret);
 end $$;
 create function public.reader_access(operation text,nick text,mail text,passphrase text)
 returns jsonb language sql security invoker set search_path='' as $$
@@ -220,7 +251,22 @@ alter table journal_private.likes
   add column nickname text;
 alter table journal_private.comments add column member boolean not null default false;
 
-create function journal_private.react(action text, token text, article text, nick text, message text, target uuid, skip_rows int)
+-- Reader sessions use opaque tokens, not Supabase Auth JWTs.
+create function journal_private.member_posts(token text,skip_rows int) returns setof public.posts
+language plpgsql stable security definer set search_path='' as $$
+begin
+  if not exists(select from journal_private.reader_sessions s join journal_private.readers r on r.id=s.reader_id
+    where s.digest=sha256(convert_to(token,'UTF8')) and s.expires_at>now() and r.status='approved')
+    then raise exception 'reader expired'; end if;
+  return query select * from public.posts where visibility in ('public','members')
+    order by date desc,id limit 100 offset greatest(0,skip_rows);
+end $$;
+create function public.member_posts(token text,skip_rows int default 0) returns setof public.posts
+language sql stable security invoker set search_path='' as $$ select * from journal_private.member_posts(token,skip_rows) $$;
+revoke all on function journal_private.member_posts,public.member_posts from public,anon,authenticated;
+grant execute on function journal_private.member_posts,public.member_posts to anon;
+
+create or replace function journal_private.react(action text, token text, article text, nick text, message text, target uuid, skip_rows int)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   who bytea;
@@ -247,7 +293,9 @@ begin
   else raise exception 'invalid reader';
   end if;
   if action is null or action not in ('stats','read','like','unlike','comment','reply','remove') then raise exception 'invalid action'; end if;
-  if action <> 'stats' and not exists(select 1 from public.posts where id=article) then raise exception 'missing article'; end if;
+  if action <> 'stats' and not exists(select 1 from public.posts where id=article
+    and (admin or visibility='public' or (visibility='members' and member_id is not null)))
+    then raise exception 'missing article'; end if;
   if action='like' then
     insert into journal_private.likes(post_id,reader,seen,by_author,nickname) values(article,who,admin,admin,display_name) on conflict do nothing;
   elsif action='unlike' then
@@ -274,7 +322,8 @@ begin
     'likes',(select count(*) from journal_private.likes l where l.post_id=p.id),
     'liked',exists(select 1 from journal_private.likes l where l.post_id=p.id and l.reader=who),
     'count',(select count(*) from journal_private.comments c where c.post_id=p.id)
-  )), '{}'::jsonb) into counts from public.posts p where action='stats' or p.id=article;
+  )), '{}'::jsonb) into counts from public.posts p where (action='stats' or p.id=article)
+    and (admin or p.visibility='public' or (p.visibility='members' and member_id is not null));
   if action in ('read','comment','reply','remove') then
     -- A page contains complete conversations. Latest activity brings a thread to the top.
     with threads as (
@@ -471,7 +520,7 @@ $$;
 revoke all on function journal_private.my_submissions,public.my_submissions from public,anon,authenticated;
 grant execute on function journal_private.my_submissions,public.my_submissions to anon;
 
-create function journal_private.review_submissions(history boolean, version_id uuid, decision text, skip_rows int)
+create or replace function journal_private.review_submissions(history boolean, version_id uuid, decision text, skip_rows int)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   item journal_private.submissions%rowtype;
@@ -485,12 +534,12 @@ begin
       where id=version_id and status='pending' and latest returning * into item;
     if not found then raise exception 'submission changed'; end if;
     if decision='approved' then
-      insert into public.posts(id,title,category,date,summary,body,cover,author_name)
+      insert into public.posts(id,title,category,date,summary,body,cover,author_name,author_id)
       values(item.post_id,item.title,item.category,(now() at time zone 'Asia/Shanghai')::date,
-        left(regexp_replace(item.body,'[[:space:]]+',' ','g'),70),item.body,item.cover,item.nickname)
+        left(regexp_replace(item.body,'[[:space:]]+',' ','g'),70),item.body,item.cover,item.nickname,item.reader_id)
       on conflict(id) do update set title=excluded.title,category=excluded.category,date=excluded.date,
         summary=excluded.summary,body=excluded.body,cover=excluded.cover,revision=gen_random_uuid()
-        where posts.author_name=excluded.author_name
+        where posts.author_id=excluded.author_id
       returning * into published;
       if not found then raise exception 'submission changed'; end if;
     end if;
@@ -512,6 +561,72 @@ returns jsonb language sql security invoker set search_path='' as $$
 $$;
 revoke all on function journal_private.review_submissions,public.review_submissions from public,anon,authenticated;
 grant execute on function journal_private.review_submissions,public.review_submissions to authenticated;
+
+-- Public profile lookups never expose contact or login data.
+create function journal_private.profile_info(profile_key text) returns jsonb
+language sql stable security definer set search_path='' as $$
+  select jsonb_build_object('id','owner','nickname','站长','bio',bio)
+    from journal_private.owner where profile_key='owner'
+  union all
+  select jsonb_build_object('id',id,'nickname',nickname,'bio',bio)
+    from journal_private.readers where status='approved' and id::text=profile_key
+$$;
+create function public.profile_info(profile_key text) returns jsonb
+language sql stable security invoker set search_path='' as $$select journal_private.profile_info(profile_key)$$;
+revoke all on function journal_private.profile_info,public.profile_info from public,anon,authenticated;
+grant execute on function journal_private.profile_info,public.profile_info to anon,authenticated;
+
+create function journal_private.update_profile(token text,operation text,new_value text,old_password text)
+returns text language plpgsql security definer set search_path='' as $$
+declare
+  account journal_private.readers%rowtype;
+  day_cn date:=(now() at time zone 'Asia/Shanghai')::date;
+  session_key bytea:=sha256(convert_to(token,'UTF8'));
+begin
+  if new_value is null or operation is null or operation not in ('bio','nickname','password') then return 'invalid'; end if;
+  if operation='bio' and length(new_value)>500 then return 'invalid'; end if;
+  if auth.uid() is not null then
+    if not journal_private.is_author() or operation<>'bio' then raise insufficient_privilege using message='author required'; end if;
+    update journal_private.owner set bio=btrim(new_value);
+    return 'saved';
+  end if;
+  -- Serialize daily limits across devices and recheck the session after locking.
+  select r.* into account from journal_private.readers r join journal_private.reader_sessions s on s.reader_id=r.id
+    where s.digest=session_key and s.expires_at>now() and r.status='approved' for update of r;
+  if not found or not exists(select from journal_private.reader_sessions where digest=session_key and expires_at>now())
+    then raise exception 'reader expired'; end if;
+  if operation='bio' then
+    update journal_private.readers set bio=btrim(new_value) where id=account.id;
+  elsif operation='nickname' then
+    if account.renamed_on=day_cn then return 'daily'; end if;
+    new_value:=btrim(new_value);
+    if length(new_value) not between 1 and 24 or new_value ~ '[[:cntrl:]]' or new_value !~ '[^[:space:]　]'
+      or new_value in ('站长','作者','匿名读者') then return 'invalid'; end if;
+    if new_value=account.nickname then return 'unchanged'; end if;
+    begin
+      update journal_private.readers set nickname=new_value,renamed_on=day_cn where id=account.id;
+    exception when unique_violation then return 'duplicate';
+    end;
+    update journal_private.submissions set nickname=new_value where reader_id=account.id;
+    update public.posts set author_name=new_value where author_id=account.id;
+  else
+    if account.password_on=day_cn then return 'daily'; end if;
+    if length(new_value)<8 or octet_length(new_value)>72 or old_password is null or octet_length(old_password)>72 then return 'invalid'; end if;
+    if journal_private.throttled('password:'||account.id::text,8,interval '5 minutes') then return 'limited'; end if;
+    if extensions.crypt(old_password,account.password_hash) is distinct from account.password_hash then return 'wrong'; end if;
+    if new_value=old_password then return 'unchanged'; end if;
+    update journal_private.readers set password_hash=extensions.crypt(new_value,extensions.gen_salt('bf',11)),
+      password_on=day_cn where id=account.id;
+    delete from journal_private.reader_sessions where reader_id=account.id and digest<>session_key;
+  end if;
+  return 'saved';
+end $$;
+create function public.update_profile(token text,operation text,new_value text,old_password text default null)
+returns text language sql security invoker set search_path='' as $$
+  select journal_private.update_profile(token,operation,new_value,old_password)
+$$;
+revoke all on function journal_private.update_profile,public.update_profile from public,anon,authenticated;
+grant execute on function journal_private.update_profile,public.update_profile to anon,authenticated;
 
 -- FAQ. Only the moderation API can return unpublished questions or draft replies.
 create table journal_private.faq (

@@ -60,7 +60,7 @@
 #draft input[name=title]{width:100%;border:0;height:auto;background:none;padding:6px 0;font:700 32px/1.5 var(--serif)}
 #draft input[name=title]:focus,#draft textarea:focus{outline:none}
 #draft input[name=title]:focus-visible,#draft textarea:focus-visible{box-shadow:0 2px var(--blue)}
-.meta-fields{margin:18px 0;gap:24px;color:var(--muted);font-size:14px}
+.meta-fields{margin:18px 0;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:14px}
 .meta-fields input,.meta-fields select{color:var(--ink);padding:6px 10px;margin-left:5px}
 .view-link{display:inline-flex;align-items:center;gap:4px;margin-left:auto}
 .art-picker{margin-bottom:16px}

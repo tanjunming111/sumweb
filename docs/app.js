@@ -1,9 +1,10 @@
-import { openReply, replyContext } from './replies.js?v=9'
-import { guide, contributor } from './submissions.js?v=10'
-import { readerPage } from './accounts.js?v=9'
-import { readerName, signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=9'
-import { writer } from './writer.js?v=10'
-import { faq } from './faq.js?v=10'
+import { openReply, replyContext } from './replies.js?v=11'
+import { guide, contributor } from './submissions.js?v=11'
+import { readerPage, exitReader } from './accounts.js?v=11'
+import { profileId, profileInfo, updateProfile, audiences, readerName, signedIn, articles, loadArticles,
+  react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=11'
+import { writer } from './writer.js?v=11'
+import { faq } from './faq.js?v=11'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
@@ -31,7 +32,8 @@ const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24">${paths[name]}
 const url = post => '#/post/' + post.id
 const link = post => `<a class="hit" href="${url(post)}">${esc(post.title)}</a>`
 const cover = post => `<img src="assets/${post.cover}.webp" alt="">`
-const meta = post => `<div class="meta"><span>${esc(post.category)}</span><time datetime="${post.date}">${prettyDate(post.date)}</time><b class="byline">${esc(post.author_name || '站长')}</b></div>`
+const authorLink = p => `<a class="profile-link" href="#/profile/${p.author_id || 'owner'}">${esc(p.author_name || '站长')}</a>`
+const meta = post => `<div class="meta"><span>${esc(post.category)}</span><time datetime="${post.date}">${prettyDate(post.date)}</time><b class="byline">${authorLink(post)}</b>${post.visibility && post.visibility!=='public'?`<small class="visibility">${audiences[post.visibility]}</small>`:''}</div>`
 let filter = '全部'
 let layout = read('view','grid')
 let first=true
@@ -66,7 +68,7 @@ function home() {
   const featured = articles.find(p => p.id === 'mountain') ?? articles[0]
   if (!featured) { app.innerHTML = '<p>还没有文章。</p>'; return }
   app.innerHTML = `<section class="hero">
-    <div class="eyebrow">${icon('feather')}精选文章 · ${esc(featured.author_name || '站长')}</div>
+    <div class="eyebrow">${icon('feather')}精选文章 · ${authorLink(featured)}</div>
     <h1>${link(featured)}</h1><p>${esc(featured.summary)}</p>
     <a class="primary" href="${url(featured)}">阅读全文 ${icon('arrow')}</a>
   </section>
@@ -101,7 +103,7 @@ function interactions(post) {
   </div>
   <section id="comments">
     <h2>评论 <small></small></h2>
-    <p class="muted">留言会公开显示。${signedIn()?'站长可以管理所有评论。':readerName()?'登录同一账号即可撤回自己的评论。':'访客可在本浏览器撤回评论，也可以 <a href="#/account">登录读者账号</a>。'}</p>
+    <p class="muted">留言对能阅读本文的人可见。${signedIn()?'站长可以管理所有评论。':readerName()?'登录同一账号即可撤回自己的评论。':'访客可在本浏览器撤回评论，也可以 <a href="#/account">登录读者账号</a>。'}</p>
     <form><textarea name="body" aria-label="评论内容" placeholder="写下你的想法…" maxlength="1000" required></textarea>
     <div class="row">${signedIn()?'<small>以站长身份留言</small>':readerName()?`<small>以 ${esc(readerName())} 身份留言</small>`:'<input name="nickname" placeholder="昵称（选填）" aria-label="昵称" maxlength="24">'}
     <button class="primary">发表评论</button></div></form>
@@ -214,8 +216,70 @@ function archive() {
       const heading = year !== p.date.slice(0,4)
       year = p.date.slice(0,4)
       return `${heading?`<h2 class="year">${year}</h2>`:''}
-        <div class="archive-row"><time>${p.date.slice(5)}</time><div>${link(p)}<small class="archive-author">${esc(p.author_name || '站长')}</small></div><small>${esc(p.category)}</small></div>`
+        <div class="archive-row"><time>${p.date.slice(5)}</time><div>${link(p)}<small class="archive-author">${authorLink(p)}</small></div><small>${esc(p.category)}</small></div>`
     }).join('')}</div>`
+}
+
+async function profile(id) {
+  app.innerHTML='<section class="page profile"><p class="muted">正在读取个人主页…</p></section>'
+  const page=app.querySelector('.profile')
+  let person
+  try { person=await profileInfo(id) }
+  catch(err) {page.textContent=err.message;return}
+  if(!page.isConnected) return
+  if(!person) {page.textContent='未找到这个用户。';return}
+  const own=person.id===profileId()
+  const owner=person.id==='owner'
+  const posts=articles.filter(p=>(p.author_id || 'owner')===person.id)
+  document.title=person.nickname+'的个人主页 · 山间来信'
+  page.innerHTML=`<div class="profile-head">
+      <div class="profile-name">
+        <div class="profile-initial" aria-hidden="true">${owner?'<img src="assets/peak.svg" alt="">':esc(Array.from(person.nickname)[0])}</div>
+        <div><small>${owner?'站长':'读者'} · 个人主页</small><h1>${esc(person.nickname)}</h1></div>
+      </div>
+      <p class="profile-bio"></p>
+      ${own?`<div class="row profile-links">
+        <button id="editBio">${icon('feather')}编辑介绍</button>
+        ${owner?'<a href="#/write">作者工作台 →</a>':'<a href="#/submit">我的投稿</a><a href="#/account">账号设置</a><button id="readerExit">退出登录</button>'}
+      </div>
+      <form hidden><label>个人介绍<textarea name="bio" maxlength="500" placeholder="写几句关于自己的话…"></textarea></label>
+        <div class="row"><small>公开显示，最多 500 字</small><button type="button">取消</button><button class="primary">保存介绍</button></div>
+        <p role="status"></p></form>`:''}
+    </div>
+    <h2>发布的文章 <small>${posts.length} 篇</small></h2>
+    <div class="list">${posts.map(card).join('') || '<p class="muted">暂无可见的文章。</p>'}</div>`
+  const bio=page.querySelector('.profile-bio')
+  function showBio(){
+    bio.textContent=person.bio || (own?'还没有填写个人介绍。':'这位作者还没有填写介绍。')
+    bio.classList.toggle('muted',!person.bio)
+  }
+  showBio()
+  if(!own) return
+  if(!owner) page.querySelector('#readerExit').onclick=exitReader
+  const form=page.querySelector('form')
+  const links=page.querySelector('.profile-links')
+  const field=form.elements.bio
+  const status=form.querySelector('[role=status]')
+  function edit(open) {
+    form.hidden=!open
+    bio.hidden=links.hidden=open
+    status.textContent=''
+    if(open) {field.value=person.bio;field.focus()}
+  }
+  page.querySelector('#editBio').onclick=()=>edit(true)
+  form.querySelector('button[type=button]').onclick=()=>edit(false)
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const value=field.value.trim()
+    form.inert=true
+    try {
+      await updateProfile('bio',value)
+      person.bio=value
+      showBio()
+      edit(false)
+    } catch(err) {status.textContent=err.message}
+    finally {form.inert=false}
+  }
 }
 
 function about() {
@@ -223,7 +287,7 @@ function about() {
     <div class="banner"><img src="assets/mountain.webp" alt="山雾中的一座红顶小屋"></div>
     <div class="prose"><p>你好，欢迎来读信。</p>
     <p>这里收着旅途中的见闻、书页边的笔记，还有散步时冒出来的念头。把它们写下来，寄给偶然路过这里的你。</p>
-    <p>如果是第一次来，可以从<a href="#/archive">归档</a>挑一篇慢慢读。</p>
+    <p>如果是第一次来，可以从<a href="#/archive">归档</a>挑一篇慢慢读，也可以看看<a href="#/profile/owner">站长的个人主页</a>。</p>
     </div><p class="muted">无需注册即可点赞和留言。昵称和留言内容会公开显示，请勿填写私人信息。</p></div>`
 }
 
@@ -296,8 +360,8 @@ function route() {
     else a.removeAttribute('aria-current')
   })
   if (finder.open) finder.close()
-  $('#readerLink').hidden=signedIn()
   if (page==='guide') guide(app,icon)
+  else if (page==='profile') profile(id || profileId() || 'owner')
   else if (page==='faq') faq(app,icon)
   else if (page==='submit') contributor(app,icon,id,part)
   else if (page==='account') readerPage(app,id==='register',icon)
@@ -306,7 +370,7 @@ function route() {
   else if (page==='about') about()
   else if (post && app.dataset.post!==id) detail(post)
   else if (!page) {home(); if(!first) react('stats').then(updateCounts).catch(()=>{})}
-  else if (!post) app.innerHTML='<div class="page"><h1>未找到文章</h1><a href="#/">返回首页</a></div>'
+  else if (!post) app.innerHTML='<div class="page"><h1>文章不存在或无权访问</h1><a href="#/">返回首页</a> · <a href="#/account">读者登录</a> · <a href="#/write">站长登录</a></div>'
   first=false
   app.dataset.post = post ? id : ''
   if (part==='comments' && post) {
@@ -322,6 +386,10 @@ try {
   route()
   initialStats.then(updateCounts)
   window.addEventListener('hashchange',route)
+  window.addEventListener('sessionexpired',()=>{
+    app.dataset.post=''
+    route()
+  })
 } catch(error) {
   console.error(error)
   app.innerHTML='<div class="page">暂时无法打开文章，请刷新重试。</div>'

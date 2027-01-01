@@ -1,11 +1,10 @@
-import { askFaq, faqPage, reviewFaq, signedIn, readerName, clearExpiredReader,
-  escapeText as esc, notify } from './store.js?v=9'
+import { askFaq, faqPage, reviewFaq, signedIn, readerName,
+  escapeText as esc, notify } from './store.js?v=11'
 
 const queues={pending:'待审核',approved:'审核通过',rejected:'审核未通过'}
 const roles={guest:'访客',reader:'读者',owner:'作者'}
 
 export function faq(app,icon) {
-  clearExpiredReader()
   const name=signedIn()?'站长':readerName()
   app.innerHTML=`<section class="page faq">
     <div class="row faq-title">

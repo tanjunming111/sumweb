@@ -5,14 +5,15 @@ const fs=require('node:fs')
 const origin='https://journal.test/'
 const errors=[]
 const records=[]
+const profiles=require('./profile-ui.cjs')
 
 function rpc(name,data) {
   switch(name) {
-    case 'posts': return []
+    case 'posts': case 'member_posts': return []
     case 'react': return {stats:{}}
-    case 'token': return {access_token:'owner',expires_at:Date.now()/1000+3600}
+    case 'owner-login': return {access_token:'owner',expires_at:Date.now()/1000+3600}
     case 'is_author': return true
-    case 'reader_access': return {nickname:'小山',status:'approved',token:'reader'}
+    case 'reader_access': return {id:'reader',nickname:'小山',status:'approved',token:'reader'}
     case 'inbox_status': return {likes:0,comments:0,faq:records.filter(r=>r.status==='pending').length}
     case 'ask_faq':
       if(data.token==='reader') assert.equal(data.nick,null)
@@ -46,7 +47,9 @@ function rpc(name,data) {
           return route.fulfill({path:'docs/'+file})
         }
         const name=url.pathname.split('/').at(-1)
-        return route.fulfill({contentType:'application/json',body:JSON.stringify(rpc(name,req.postDataJSON()))})
+        const data=req.postDataJSON()
+        const result=profiles.extra(name,data,req)
+        return route.fulfill({contentType:'application/json',body:JSON.stringify(result===undefined?rpc(name,data):result)})
       } catch(e) {errors.push(e);await route.abort()}
     })
     const open=async path=>{
@@ -55,6 +58,7 @@ function rpc(name,data) {
       await page.goto(origin+'#/'+path)
       return page
     }
+    await profiles.check(open)
     const reader=await open('faq')
     assert.equal(await reader.locator('nav a[href="#/guide"] + a + a').textContent(),'投稿')
     const form=reader.locator('.ask-form')
@@ -81,7 +85,7 @@ function rpc(name,data) {
     await submit('能用 <img src=x> 吗？')
     await reader.click('#readerLink')
     await reader.fill('.reader-form [name=nickname]','小山')
-    await reader.fill('[name=email]','test@example.org')
+    assert.equal(await reader.locator('[name=email]').count(),0)
     await reader.fill('[name=password]','test-password')
     await reader.click('form button')
     await reader.waitForURL(origin+'#/')
@@ -93,7 +97,7 @@ function rpc(name,data) {
     assert.equal(await nick.isEditable(),false)
     await submit('能上传图片吗？')
     const author=await open('write/faq/pending')
-    await author.fill('[name=email]','owner@example.org')
+    assert.equal(await author.locator('[name=email]').count(),0)
     await author.fill('[name=password]','test-password')
     await author.click('form button')
     await author.waitForSelector('#faqLink .unread')

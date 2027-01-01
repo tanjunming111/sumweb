@@ -1,5 +1,5 @@
-import { signedIn, readerName, clearExpiredReader, readerDrafts, mySubmissions, reviewSubmissions,
-  categories, covers, escapeText as esc, markdown, notify } from './store.js?v=9'
+import { signedIn, readerName, readerDrafts, mySubmissions, reviewSubmissions,
+  categories, covers, escapeText as esc, markdown, notify } from './store.js?v=11'
 
 const lengthOf=s=>Array.from(s.trim()).length
 const dateOf=s=>new Date(s).toLocaleString('zh-CN',{hour12:false})
@@ -18,7 +18,9 @@ export function guide(app,icon) {
       <h2>怎样向作者提问？</h2>
       <p>打开<a href="#/faq">FAQ</a> 可查看已公开的问答。点击「提交问题」，填写昵称和问题后点击「确认提交」。登录后会自动使用账号昵称。审核通过后，昵称、问题和作者回复会一起公开，请勿填写私人信息。</p>
       <h2>怎样开始投稿？</h2>
-      <p>读者账号目前都是普通用户。先用昵称、邮箱和密码<a href="#/account/register">注册</a>，等站长通过申请后，用这三项资料<a href="#/account">登录</a>。账号只需审核一次。未登录也能阅读、点赞、评论和回复。</p>
+      <p>先用用户名、邮箱和密码<a href="#/account/register">注册</a>。审核通过后，只需用户名和密码即可<a href="#/account">登录</a>。未登录也能阅读公开文章、点赞、评论和回复。</p>
+      <h2>怎样编辑个人主页和账号？</h2>
+      <p>点击顶部用户名进入个人主页，可以编辑公开介绍，查看自己发布的文章。点击文章署名可访问作者主页。读者可在「账号设置」修改用户名和密码，每项每天各限一次，北京时间零点重置。改名后请用新用户名登录。</p>
       <p>在顶部点击「投稿」，选择「写文章」。可以直接编辑，也可以导入 1 MB 以内的 UTF-8 纯文本或 Markdown 文件。首行用「# 标题」时会自动提取标题。选择分类和封面，点击「预览」检查排版。</p>
       <h2>如何计算字数和次数？</h2>
       <p>正文去掉首尾空白后按字符计数，标点、正文中的空格、换行和 Markdown 标记都算。标题最多 60 字，标题和审核资料不占正文字数。超出上限时请手动精简，导入不会截断正文。</p>
@@ -32,7 +34,6 @@ export function guide(app,icon) {
 }
 
 export async function contributor(app,icon,section,id) {
-  clearExpiredReader()
   if(signedIn() || !readerName()) {
     app.innerHTML=`<section class="page signin"><h1>文章投稿</h1>
       <p>${signedIn()?'你已登录站长账号，可以在工作台直接发布文章。':'请先登录已通过审核的读者账号，再来编辑和提交文章。'}</p>

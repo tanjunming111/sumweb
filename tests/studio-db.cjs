@@ -6,8 +6,9 @@ const fs=require('node:fs')
   await db.exec(`
   create role anon;
   create role authenticated;
+  create role service_role;
   create schema auth;
-  create table auth.users(id uuid primary key,email_confirmed_at timestamptz,deleted_at timestamptz,is_anonymous boolean,banned_until timestamptz);
+  create table auth.users(id uuid primary key,email_confirmed_at timestamptz,deleted_at timestamptz,is_anonymous boolean,banned_until timestamptz,email text default 'test@example.org');
   create table auth.sessions(id uuid primary key,user_id uuid);
   create function auth.uid() returns uuid language sql as $$select case when current_setting('role')='authenticated' then nullif(current_setting('test.uid',true),'')::uuid end$$;
   create function auth.jwt() returns jsonb language sql as $$select jsonb_build_object('session_id',current_setting('test.session',true))$$;
@@ -20,6 +21,8 @@ const fs=require('node:fs')
     create function extensions.gen_random_bytes(int) returns bytea language sql as $$ select sha256(convert_to(gen_random_uuid()::text,'UTF8')) $$;
   `)
   await db.exec(fs.readFileSync('schema.sql','utf8').replace('create extension if not exists pgcrypto with schema extensions;',''))
+  await assert.rejects(()=>db.exec('set role anon; select public.owner_login_email()'),/permission denied/)
+  await db.exec('reset role')
   await db.exec(`
     insert into auth.users values(gen_random_uuid(),now(),null,false,null);
     insert into auth.sessions select gen_random_uuid(),id from auth.users;
@@ -41,6 +44,7 @@ const fs=require('node:fs')
     "select public.react($1,$2,$3,'User','Text',$4) as r",[action,reader.repeat(64),article,target]))[0].r
   await assert.rejects(()=>status(),/permission denied/)
   const original=await posts()
+  assert.ok((await query('select visibility from public.posts')).every(p=>p.visibility==='public'))
   await assert.rejects(()=>feed('likes'),/permission denied/)
   await assert.rejects(()=>batch(original,'delete'),/permission denied/)
   await db.exec('set role authenticated')
@@ -237,6 +241,7 @@ const fs=require('node:fs')
   assert.equal(pending.contact,'+86 138 0000 0000')
   const result=(await decide(second.id,'approved')).post
   assert.equal(result.author_name,'秋天')
+  assert.equal(result.author_id,b.id)
   assert.equal(result.body,draft.body)
   assert.ok(!('contact' in result || 'note' in result))
   await assert.rejects(()=>decide(second.id,'approved'),/submission changed/)
@@ -252,8 +257,65 @@ const fs=require('node:fs')
   await db.exec("reset role;update journal_private.submissions set created_at=now()-interval '1 day';set role anon")
   assert.equal((await send()).used,0)
   const nextDay=await send({...draft,body:'新版本'},updatedDraft.entries[0].id)
+  const profile=async key=>(await query('select public.profile_info($1) as p',[key]))[0].p
+  const update=async (op,value,old=null,token=b.token)=>
+    (await query('select public.update_profile($1,$2,$3,$4) as result',[token,op,value,old]))[0].result
+  const readerPosts=async token=>query('select id from public.member_posts($1) order by id',[token])
+  const stats=async token=>(await query("select public.react('stats',$1) as r",[token]))[0].r.stats
+  assert.equal((await access('register','无邮箱',null)).status,'invalid')
+  const extra=await access('login','秋天',null)
+  assert.equal(extra.id,b.id)
+  assert.deepEqual(await profile(b.id),{nickname:'秋天',bio:'',id:b.id})
+  await assert.rejects(()=>update('bio','无权限',null,a.token),/reader expired/)
+  assert.equal(await update('bio','读者简介'),'saved')
+  assert.equal((await profile(b.id)).bio,'读者简介')
+  assert.equal((await profile(other.id)).bio,'')
+  assert.equal(await update('nickname','冬天'),'duplicate')
+  assert.equal(await update('nickname','站长'),'invalid')
+  assert.equal(await update('nickname','秋天'),'unchanged')
+  assert.equal(await update('nickname','新秋'),'saved')
+  assert.equal(await update('nickname','更名',null,extra.token),'daily')
+  assert.equal((await profile(b.id)).nickname,'新秋')
+  assert.equal((await query('select author_name from public.posts where id=$1',[result.id]))[0].author_name,'新秋')
+  assert.equal(await update('password','test-new-pass','wrong'),'wrong')
+  assert.equal(await update('password','test-new-pass','test-only-pass'),'saved')
+  assert.equal(await update('password','next-pass','test-new-pass'),'daily')
+  await assert.rejects(()=>readerPosts(extra.token),/reader expired/)
+  assert.equal((await access('login','秋天',null)).status,'invalid')
+  assert.equal((await access('login','新秋',null)).status,'invalid')
+  assert.equal((await access('login','新秋',null,'test-new-pass')).id,b.id)
+  await db.exec("reset role;update journal_private.readers set renamed_on=renamed_on-1,password_on=password_on-1;set role anon")
+  assert.equal(await update('nickname','金秋'),'saved')
+  assert.equal(await update('password','next-pass','test-new-pass'),'saved')
+  await db.exec("set role authenticated")
+  assert.equal(await update('bio','站长介绍',null,null),'saved')
+  assert.equal((await profile('owner')).bio,'站长介绍')
+  await assert.rejects(()=>update('nickname','伪造'),/author required/)
+  await assert.rejects(()=>query('select public.owner_login_email()'),/permission denied/)
+  await db.exec("set role service_role")
+  assert.equal((await query('select public.owner_login_email() as mail'))[0].mail,'test@example.org')
+  await db.exec(`set role authenticated;
+    update public.posts set visibility='members' where id='post-1';
+    update public.posts set visibility='owner' where id='post-2';`)
+  assert.equal((await posts()).length,4)
+  await db.exec("set role anon")
+  assert.equal((await posts()).length,2)
+  assert.equal((await readerPosts(b.token)).length,3)
+  const guestToken='5'.repeat(64)
+  assert.equal((await stats(guestToken))['post-1'],undefined)
+  assert.ok((await stats(b.token))['post-1'])
+  assert.equal((await stats(b.token))['post-2'],undefined)
+  await assert.rejects(()=>interact(guestToken),/missing article/)
+  await assert.rejects(()=>query("select public.react('read',$1,'post-2')",[b.token]),/missing article/)
+  await assert.rejects(()=>readerPosts('bad'),/reader expired/)
+  await db.exec("set role authenticated;set test.uid='00000000-0000-0000-0000-000000000001'")
+  assert.equal((await posts()).length,2)
+  await db.exec("reset role;select set_config('test.uid',user_id::text,false) from auth.sessions;set role authenticated;update public.posts set visibility='public'")
+  console.log('PASS: profiles, nickname login, password revocation, independent daily quotas, RLS and interaction visibility')
   await db.exec('set role authenticated')
   const revised=(await decide(nextDay.entries[0].id,'approved')).post
+  assert.equal(revised.author_name,'金秋')
+  assert.equal(revised.author_id,b.id)
   assert.equal(revised.id,result.id)
   assert.equal(revised.body,'新版本')
   assert.notEqual(revised.revision,result.revision)

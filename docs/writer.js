@@ -1,8 +1,9 @@
-import { articleReview } from './submissions.js?v=10'
-import { faqReview } from './faq.js?v=10'
-import { requests } from './accounts.js?v=9'
-import { openReply, replyContext } from './replies.js?v=9'
-import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=9'
+import { articleReview } from './submissions.js?v=11'
+import { faqReview } from './faq.js?v=11'
+import { requests } from './accounts.js?v=11'
+import { openReply, replyContext } from './replies.js?v=11'
+import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost,
+  changePassword, audiences, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=11'
 
 function today() {
   const d = new Date()
@@ -17,10 +18,9 @@ function download(name, content) {
 }
 
 function signIn(app,icon) {
-  document.querySelector('#readerLink').hidden=false
   app.innerHTML=`<section class="page signin">
-    <h1>作者登录</h1><p class="muted">仅限站长。读者无需登录即可点赞和评论。</p>
-    <form><label>邮箱<input name="email" type="email" autocomplete="username" placeholder="站长邮箱" required></label>
+    <h1>站长登录</h1><p class="muted">仅限站长。普通用户请前往 <a class="view-link" href="#/account">读者登录</a>。</p>
+    <form method="post">
     <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
     <p role="alert"></p>
     <button class="primary">登录工作台 ${icon('arrow')}</button></form>
@@ -33,9 +33,8 @@ function signIn(app,icon) {
     button.disabled=true
     form.querySelector('[role=alert]').textContent='正在验证…'
     try {
-      await login(form.elements.email.value.trim(),form.elements.password.value)
+      await login(form.elements.password.value,form)
       if (form.isConnected) writer(app,icon)
-      else await logout()
     } catch(error) {
       form.querySelector('[role=alert]').textContent=error.message
     } finally {button.disabled=false}
@@ -62,7 +61,6 @@ function migrateDraft() {
 
 export function writer(app,icon) {
   if(!signedIn()) return signIn(app,icon)
-  document.querySelector('#readerLink').hidden=true
   migrateDraft()
   const [,,section,part]=location.hash.split('/')
   const inbox=section==='messages'
@@ -191,7 +189,7 @@ function library(panel,icon,checkLogin) {
       return `<li class="book" data-id="${p.id}">
         <input type="checkbox" aria-label="选择《${esc(p.title)}》" value="${p.id}">
         <a class="article-title" href="#/post/${p.id}" title="查看《${esc(p.title)}》">
-          <img src="assets/${p.cover}.webp" alt=""><b>${esc(p.title)}${p.author_name && p.author_name!=='站长'?' · '+esc(p.author_name):''}</b>
+          <img src="assets/${p.cover}.webp" alt=""><b>${esc(p.title)}${p.author_name && p.author_name!=='站长'?' · '+esc(p.author_name):''}${p.visibility && p.visibility!=='public'?` <small>${audiences[p.visibility]}</small>`:''}</b>
           ${getDraft(draftKey(p.id))?'<small>草稿</small>':''}
         </a>
         <span class="book-category">${esc(p.category)}</span>
@@ -448,6 +446,7 @@ function editArticle(root,icon,post,onFinish) {
       <div class="row meta-fields">
         <label>分类 <select name="category">${categories.map(c=>`<option>${c}</option>`).join('')}</select></label>
         <label>日期 <input name="date" type="date" required min="1900-01-01" max="9999-12-31"></label>
+        <label>可见范围 <select name="visibility" required>${Object.entries(audiences).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
         ${post?`<a class="view-link" href="#/post/${post.id}">查看原文 ${icon('arrow')}</a>`:''}
       </div>
       <details class="art-picker">
@@ -473,7 +472,7 @@ function editArticle(root,icon,post,onFinish) {
   const $ = selector => root.querySelector(selector)
   const form = $('#draft')
   const fields = form.elements
-  const empty = {title:'',body:'',summary:'',category:categories[0],date:today(),cover:'type'}
+  const empty = {title:'',body:'',summary:'',category:categories[0],date:today(),cover:'type',visibility:post?.visibility ?? 'public'}
   let draftId,revision
   function values() {
     return {...Object.fromEntries(new FormData(form)),id:draftId,revision}
@@ -542,7 +541,7 @@ function editArticle(root,icon,post,onFinish) {
     post.body = post.body.trim()
     if(!post.title || !post.body) return notify('请填写标题和正文')
     post.summary = post.summary.trim() || post.body.replace(/\s+/g,' ').slice(0,70)
-    if (!confirm(revision?'确认更新这篇公开文章？':'确认公开发布这篇文章？')) return
+    if (!confirm(`确认${revision?'更新':'发布'}文章？\n可见范围为「${audiences[post.visibility]}」。`)) return
     await submit(post,false)
   }
   $('#deletePost').onclick=async ()=>{
