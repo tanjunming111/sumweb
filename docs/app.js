@@ -1,9 +1,9 @@
 import { openReply, replyContext } from './replies.js?v=9'
-import { guide, contributor } from './submissions.js?v=9'
+import { guide, contributor } from './submissions.js?v=10'
 import { readerPage } from './accounts.js?v=9'
 import { readerName, signedIn, articles, loadArticles, react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=9'
-import { writer } from './writer.js?v=9'
-import { faq } from './faq.js?v=9'
+import { writer } from './writer.js?v=10'
+import { faq } from './faq.js?v=10'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')

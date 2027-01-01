@@ -8,40 +8,58 @@ export function faq(app,icon) {
   clearExpiredReader()
   const name=signedIn()?'站长':readerName()
   app.innerHTML=`<section class="page faq">
-    <h1>FAQ · 读者问答</h1>
-    <form class="ask-form">
+    <div class="row faq-title">
+      <h1>FAQ · 读者问答</h1>
+      <button class="primary" id="toggleQuestion" aria-controls="askQuestion" aria-expanded="false">提交问题</button>
+    </div>
+    <form class="ask-form" id="askQuestion" hidden>
       <h2>向作者提问</h2>
       <p>审核通过后，昵称、问题和作者回复会一起公开。请勿填写私人信息。</p>
       <label>昵称<input name="nickname" maxlength="24" required placeholder="你的昵称"
         ${name?`value="${esc(name)}" readonly`:'autocomplete="nickname"'}></label>
       <label>问题<textarea name="question" maxlength="1000" required placeholder="写下你想问的问题…"></textarea></label>
-      <div class="row"><small>最多 1000 字</small><button class="primary">提交问题 ${icon('arrow')}</button></div>
+      <div class="row"><small>最多 1000 字</small><button class="primary">确认提交 ${icon('arrow')}</button></div>
       <p role="status"></p>
     </form>
     <div class="row faq-heading"><h2>已公开的问答</h2><button id="refresh">${icon('refresh')}刷新</button></div>
     <div class="faq-list"></div>
   </section>`
   const form=app.querySelector('form')
+  const toggle=app.querySelector('#toggleQuestion')
   const button=form.querySelector('button')
   const status=form.querySelector('[role=status]')
+  const {nickname,question}=form.elements
+  function showForm(open) {
+    form.hidden=!open
+    toggle.setAttribute('aria-expanded',String(open))
+    toggle.textContent=open?'收起表单':'提交问题'
+    status.textContent=''
+    if(open) (nickname.readOnly || nickname.value.trim()?question:nickname).focus()
+    else toggle.focus()
+  }
+  toggle.onclick=()=>showForm(form.hidden)
   form.onsubmit=async e=>{
     e.preventDefault()
     if(button.disabled) return
-    const {nickname,question}=form.elements
     const nick=nickname.value.trim(), body=question.value.trim()
     if(!nick || !body) {
       status.textContent=nick?'请填写问题。':'请填写昵称。'
       return (!nick?nickname:question).focus()
     }
-    button.disabled=true
+    toggle.disabled=button.disabled=true
     status.textContent='正在提交…'
     try {
       await askFaq(nick,body)
-      if(question.value.trim()===body) question.value=''
-      status.textContent='问题已提交，等待作者审核。'
+      if(!form.isConnected) return
+      if(question.value.trim()===body) {
+        question.value=''
+        toggle.disabled=false
+        showForm(false)
+      } else status.textContent=''
+      notify('问题已提交，等待作者审核。')
     } catch(err) {
       status.textContent=err.message
-    } finally { button.disabled=false }
+    } finally { toggle.disabled=button.disabled=false }
   }
   questionList(app.querySelector('.faq'))
 }

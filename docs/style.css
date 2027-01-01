@@ -287,6 +287,13 @@ button:disabled{cursor:progress;opacity:.58}
 @media(min-width:906px) and (max-width:980px){nav{gap:11px}.top .brand{font-size:21px}}
 @media(max-width:360px){nav{gap:2px}.top nav a{padding-inline:0}}
 
+.faq-title{justify-content:space-between;margin-bottom:26px}
+.faq-title [aria-expanded=true]{background:var(--soft);color:var(--blue)}
+@media(max-width:480px){
+ .faq-title{gap:6px}
+ .faq-title h1{font-size:clamp(20px,6vw,28px)}
+ .faq-title .primary{height:38px;padding-inline:12px}
+}
 .ask-form{background:var(--soft);border-radius:14px;padding:clamp(16px,4vw,28px);margin-bottom:36px}
 .faq h2{font-size:22px}
 .ask-form p,.faq-by,.faq label,.faq-review label,.faq-heading button{font-size:14px;color:var(--text)}

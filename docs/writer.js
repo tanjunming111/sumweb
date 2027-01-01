@@ -1,5 +1,5 @@
-import { articleReview } from './submissions.js?v=9'
-import { faqReview } from './faq.js?v=9'
+import { articleReview } from './submissions.js?v=10'
+import { faqReview } from './faq.js?v=10'
 import { requests } from './accounts.js?v=9'
 import { openReply, replyContext } from './replies.js?v=9'
 import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost, changePassword, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=9'
