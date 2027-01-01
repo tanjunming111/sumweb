@@ -7,8 +7,23 @@ const posts=['public','members','owner','public','public'].map((visibility,i)=>(
 }))
 const people={owner:{nickname:'站长',bio:'喜欢在山间散步。'},reader:{nickname:'小山',bio:''}}
 let published
+let manuscript
 function extra(name,data,req) {
   switch(name) {
+    case 'my_submissions':
+      assert.equal(data.token,'reader')
+      if(data.draft) manuscript={...data.draft,id:'my-version',nickname:'小山',status:'pending',created_at:new Date().toISOString()}
+      return {entries:manuscript?[manuscript]:[],used:manuscript?1:0}
+    case 'delete_submission':
+      assert.equal(data.token,'reader')
+      assert.equal(data.version_id,manuscript.id)
+      manuscript=null
+      return 'my-post'
+    case 'review_submissions':
+      assert.equal(req.headers().authorization,'Bearer owner')
+      assert.equal(manuscript.visibility,'self')
+      if(data.decision==='approved') manuscript.status='approved'
+      return {entries:manuscript.status==='pending'?[manuscript]:[]}
     case 'posts':
       if(req.method()!=='GET') {
         published=data
@@ -30,6 +45,56 @@ function extra(name,data,req) {
 }
 
 async function check(open) {
+  const w=await open('write')
+  w.on('dialog',d=>d.accept())
+  await w.waitForSelector('.reader-form')
+  assert.equal(await w.textContent('.studio-link'),'工作台')
+  assert.equal(await w.locator('.studio').count(),0)
+  await w.fill('[name=nickname]','小山')
+  await w.fill('[name=password]','test-password')
+  await w.click('.reader-form button')
+  await w.waitForSelector('#newPost')
+  assert.equal(await w.locator('#reviewLink,#requestsLink,#inboxLink,#faqLink').count(),0)
+  await w.evaluate(()=>location.hash='#/write/review')
+  await w.waitForURL('**/#/write')
+  await w.click('#newPost')
+  await w.waitForSelector('[name=visibility]')
+  assert.equal(await w.inputValue('[name=visibility]'),'public')
+  assert.deepEqual(await w.locator('[name=visibility] option').allTextContents(),['全体用户可见','仅登录用户可见','仅自己可见'])
+  await w.fill('[name=title]','山间散步')
+  await w.fill('[name=body]','窗外下起了小雨。')
+  await w.fill('[name=contact]','test@example.org')
+  await w.selectOption('[name=visibility]','self')
+  await w.setViewportSize({width:360,height:900})
+  assert.ok(await w.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  if(process.env.PROFILE_SHOTS) await w.screenshot({path:'.check/reader-editor.png'})
+  await w.click('#publish')
+  await w.waitForSelector('.manuscript')
+  assert.equal(await w.textContent('.manuscript .visibility'),'仅自己可见')
+  assert.equal(await w.textContent('.decision'),'待审核')
+  for(const width of [320,390,1280]) {
+    await w.setViewportSize({width,height:900})
+    assert.ok(await w.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    if(process.env.PROFILE_SHOTS) await w.screenshot({path:'.check/reader-studio-'+width+'.png'})
+  }
+  await w.click('.manuscript a.primary')
+  assert.equal(await w.inputValue('[name=visibility]'),'self')
+  await w.click('#backList')
+  const admin=await open('write/review')
+  admin.on('dialog',d=>d.accept())
+  await admin.fill('.signin [name=password]','owner-test')
+  await admin.click('.signin button')
+  assert.equal(await admin.textContent('.manuscript .visibility'),'仅作者和站长可见')
+  await admin.click('[data-verdict=approved]')
+  await admin.waitForSelector('.manuscript',{state:'detached'})
+  await w.click('#refresh')
+  await w.waitForSelector('.decision:text("已通过")')
+  await w.click('[data-delete]')
+  await w.waitForSelector('.manuscript',{state:'detached'})
+  assert.equal(manuscript,null)
+  await w.click('#exit')
+  await w.waitForSelector('#cards')
+  console.log('PASS: studio login, reader-only actions, submission scope, review, edit and delete')
   const p=await open('account')
   p.on('dialog',d=>d.accept())
   await p.fill('.reader-form [name=nickname]','小山')
@@ -71,6 +136,8 @@ async function check(open) {
   assert.equal(await p.locator('#editBio').count(),0)
   assert.equal(await p.locator('.profile .card').count(),1)
   await p.click('.studio-link')
+  await p.click('.login-switch a[href="#/write/owner"]')
+  await p.waitForSelector('.login-switch strong:text("站长登录")')
   await p.fill('.signin [name=password]','owner-test')
   await p.click('.signin button')
   await p.waitForSelector('#newPost')

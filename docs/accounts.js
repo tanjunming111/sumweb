@@ -1,6 +1,6 @@
-import { signedIn, readerName, readerAccess, readerLogout, reviewReaders, profileId, updateProfile, escapeText as esc, notify } from './store.js?v=11'
+import { signedIn, readerName, readerAccess, readerLogout, reviewReaders, profileId, updateProfile, escapeText as esc, notify } from './store.js?v=12'
 
-export function readerPage(app,register,icon) {
+export function readerPage(app,register,icon,onLogin) {
   if(signedIn()) {
     app.innerHTML='<section class="page signin"><h1>已登录站长账号</h1><a href="#/write">返回工作台</a></section>'
     return
@@ -9,8 +9,9 @@ export function readerPage(app,register,icon) {
     return settings(app)
   }
   app.innerHTML=`<section class="page signin reader-form">
-    <h1>${register?'注册读者账号':'读者登录'}</h1>
-    <p class="muted">${register?'站长审核通过后即可登录。用户名会公开显示，邮箱仅供注册和审核使用。':'使用用户名和密码登录，或查看注册审核结果。'}</p>
+    <h1>${register?'注册读者账号':onLogin?'登录工作台':'读者登录'}</h1>
+    ${onLogin?'<div class="reader-links login-switch"><strong>读者登录</strong><a href="#/write/owner">站长登录 →</a></div>':''}
+    <p class="muted">${register?'站长审核通过后即可登录。用户名会公开显示，邮箱仅供注册和审核使用。':onLogin?'登录后可以写文章、管理自己的稿件和查看审核结果。':'使用用户名和密码登录，或查看注册审核结果。'}</p>
     <form method="post">
       <label>用户名<input required name="nickname" autocomplete="username" maxlength="24" placeholder="${register?'公开显示的昵称':'注册时填写的昵称'}"></label>
       ${register?'<label>邮箱<input required name="email" type="email" autocomplete="email" maxlength="254" placeholder="你的邮箱地址"></label>':''}
@@ -20,7 +21,7 @@ export function readerPage(app,register,icon) {
       <button class="primary">${register?'提交注册申请':'登录'} ${icon('arrow')}</button>
     </form>
     <div class="reader-links">${register?'<a href="#/account">已有账号，去登录</a>':'<a href="#/account/register">注册读者账号</a>'}
-      <a href="#/write">站长登录</a></div>
+      ${onLogin?'':'<a href="#/write/owner">站长登录</a>'}</div>
   </section>`
   const form=app.querySelector('form')
   form.onsubmit=async e=>{
@@ -44,7 +45,8 @@ export function readerPage(app,register,icon) {
           <div class="reader-links"><a href="#/">返回首页</a><a href="#/account">去登录</a></div></section>`
       } else if(status==='approved') {
         notify('欢迎回来，'+readerName())
-        location.hash='#/'
+        if(onLogin) onLogin()
+        else location.hash='#/'
       } else {
         alert.textContent=({
           pending:'申请正在等待站长审核，通过后即可登录。',

@@ -13,7 +13,8 @@ export function save(key, value) {
 }
 
 export const categories = ['随笔', '旅行', '阅读', '思考']
-export const audiences={public:'全体读者可见',members:'仅登录用户可见',owner:'仅站长可见'}
+export const audiences={public:'全体读者可见',members:'仅登录用户可见',owner:'仅站长可见',self:'仅作者和站长可见'}
+export const readerAudiences={public:'全体用户可见',members:'仅登录用户可见',self:'仅自己可见'}
 export const covers = ['train', 'desk', 'dusk', 'path', 'lake', 'type', 'mountain']
 const base = 'https://wrdmwshoyylgaomzywli.supabase.co'
 const apikey = 'sb_publishable_-xS6IfPQdJTva5exuZOyEA_PkFYsMhf'
@@ -69,6 +70,7 @@ async function request(path,{method='GET',data,token,headers={}}={}) {
     if (result.includes('invalid faq reply')) throw new Error('请填写 1～3000 字的回复后再公开')
     if (result.includes('submission limit')) throw new Error('今天已投稿 3 次，请在北京时间次日零点后再试')
     if (result.includes('submission changed')) throw new Error('稿件已被修改或处理，请返回列表刷新')
+    if (result.includes('invalid visibility')) throw new Error('请选择有效的可见范围')
     if (result.includes('invalid manuscript')) throw new Error('请检查标题、正文和备注的长度')
     if (result.includes('invalid contact')) throw new Error('请填写正确的电话号码或邮箱地址')
     if (result.includes('reader expired')) {
@@ -320,6 +322,27 @@ export async function mySubmissions(page=0,versionId=null,draft=null) {
   })
   if(active!==member) throw new Error('读者账号已切换，请重新打开投稿页')
   return result
+}
+
+export async function refreshReaderArticles() {
+  const active=member
+  if(!active) return
+  const posts=await fetchArticles(active)
+  if(active!==member) return
+  articles=posts
+}
+
+export async function deleteSubmission(versionId) {
+  const active=member
+  if(!active) throw new Error('请先登录读者账号')
+  const id=await request('/rest/v1/rpc/delete_submission',{
+    method:'POST',data:{token:active.token,version_id:versionId}
+  })
+  if(active!==member) return
+  readerDrafts.delete(versionId)
+  articles=articles.filter(p=>p.id!==id)
+  delete stats[id]
+  document.querySelector('#results').replaceChildren()
 }
 
 export async function reviewSubmissions(history,page,versionId=null,decision=null) {

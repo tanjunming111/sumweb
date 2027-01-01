@@ -1,10 +1,10 @@
-import { openReply, replyContext } from './replies.js?v=11'
-import { guide, contributor } from './submissions.js?v=11'
-import { readerPage, exitReader } from './accounts.js?v=11'
+import { openReply, replyContext } from './replies.js?v=12'
+import { guide } from './submissions.js?v=12'
+import { readerPage, exitReader } from './accounts.js?v=12'
 import { profileId, profileInfo, updateProfile, audiences, readerName, signedIn, articles, loadArticles,
-  react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=11'
-import { writer } from './writer.js?v=11'
-import { faq } from './faq.js?v=11'
+  react, reactions, categories, read, save, escapeText as esc, markdown, prettyDate, notify } from './store.js?v=12'
+import { writer } from './writer.js?v=12'
+import { faq } from './faq.js?v=12'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app')
@@ -240,7 +240,8 @@ async function profile(id) {
       <p class="profile-bio"></p>
       ${own?`<div class="row profile-links">
         <button id="editBio">${icon('feather')}编辑介绍</button>
-        ${owner?'<a href="#/write">作者工作台 →</a>':'<a href="#/submit">我的投稿</a><a href="#/account">账号设置</a><button id="readerExit">退出登录</button>'}
+        <a href="#/write">工作台</a>
+        ${owner?'':'<a href="#/account">账号设置</a><button id="readerExit">退出登录</button>'}
       </div>
       <form hidden><label>个人介绍<textarea name="bio" maxlength="500" placeholder="写几句关于自己的话…"></textarea></label>
         <div class="row"><small>公开显示，最多 500 字</small><button type="button">取消</button><button class="primary">保存介绍</button></div>
@@ -353,7 +354,11 @@ app.addEventListener('click',async e=>{
 function route() {
   const [,page='',id,part] = location.hash.split('/')
   const post = page==='post' && articles.find(p=>p.id===id)
-  const title = post ? post.title : ({archive:'归档',about:'关于',write:'作者工作台',account:'读者账号',guide:'使用文档',faq:'FAQ',submit:'我的投稿'})[page]
+  if(page==='submit') {
+    location.replace(id==='edit' && part?'#/write/edit/'+part:'#/write/new')
+    return
+  }
+  const title = post ? post.title : ({archive:'归档',about:'关于',write:'工作台',account:'读者账号',guide:'使用文档',faq:'FAQ'})[page]
   document.title = title ? title+' · 山间来信' : '山间来信'
   document.querySelectorAll('nav a').forEach(a=>{
     if (a.hash==='#/'+page) a.setAttribute('aria-current','page')
@@ -363,14 +368,13 @@ function route() {
   if (page==='guide') guide(app,icon)
   else if (page==='profile') profile(id || profileId() || 'owner')
   else if (page==='faq') faq(app,icon)
-  else if (page==='submit') contributor(app,icon,id,part)
   else if (page==='account') readerPage(app,id==='register',icon)
   else if (page==='write') writer(app,icon)
   else if (page==='archive') archive()
   else if (page==='about') about()
   else if (post && app.dataset.post!==id) detail(post)
   else if (!page) {home(); if(!first) react('stats').then(updateCounts).catch(()=>{})}
-  else if (!post) app.innerHTML='<div class="page"><h1>文章不存在或无权访问</h1><a href="#/">返回首页</a> · <a href="#/account">读者登录</a> · <a href="#/write">站长登录</a></div>'
+  else if (!post) app.innerHTML='<div class="page"><h1>文章不存在或无权访问</h1><a href="#/">返回首页</a> · <a href="#/account">读者登录</a> · <a href="#/write/owner">站长登录</a></div>'
   first=false
   app.dataset.post = post ? id : ''
   if (part==='comments' && post) {

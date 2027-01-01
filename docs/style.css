@@ -236,7 +236,6 @@ button:disabled{cursor:progress;opacity:.58}
 #exit{margin-left:auto;color:var(--blue)}
 #more,#retry{color:var(--blue);padding:10px}
 @media(max-width:620px){
-  .studio-link span{display:none}
   nav{gap:12px}
   .tools{margin-left:9px;border:0;padding:0}
 }

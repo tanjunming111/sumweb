@@ -1,5 +1,5 @@
 import { askFaq, faqPage, reviewFaq, signedIn, readerName,
-  escapeText as esc, notify } from './store.js?v=11'
+  escapeText as esc, notify } from './store.js?v=12'
 
 const queues={pending:'待审核',approved:'审核通过',rejected:'审核未通过'}
 const roles={guest:'访客',reader:'读者',owner:'作者'}

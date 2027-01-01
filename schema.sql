@@ -143,7 +143,8 @@ create index readers_login_name on journal_private.readers(nickname,created_at d
 
 alter table public.posts
   add column author_id uuid references journal_private.readers(id),
-  add column visibility text not null default 'public' check(visibility in ('public','members','owner'));
+  add column visibility text not null default 'public' check(visibility in ('public','members','owner','self'));
+alter table public.posts add constraint self_requires_author check (visibility<>'self' or author_id is not null);
 create index posts_by_author on public.posts(author_id,date desc,id);
 grant insert(visibility),update(visibility) on public.posts to authenticated;
 alter policy read_posts on public.posts using (visibility='public');
@@ -252,13 +253,21 @@ alter table journal_private.likes
 alter table journal_private.comments add column member boolean not null default false;
 
 -- Reader sessions use opaque tokens, not Supabase Auth JWTs.
-create function journal_private.member_posts(token text,skip_rows int) returns setof public.posts
+create function journal_private.reader_can_see(scope text,author uuid,viewer uuid) returns boolean
+language sql immutable security invoker set search_path='' as $$
+  select scope='public' or (viewer is not null and (scope='members' or (scope='self' and author=viewer)))
+$$;
+revoke all on function journal_private.reader_can_see from public,anon,authenticated;
+
+create or replace function journal_private.member_posts(token text,skip_rows int) returns setof public.posts
 language plpgsql stable security definer set search_path='' as $$
+declare
+  viewer uuid;
 begin
-  if not exists(select from journal_private.reader_sessions s join journal_private.readers r on r.id=s.reader_id
-    where s.digest=sha256(convert_to(token,'UTF8')) and s.expires_at>now() and r.status='approved')
-    then raise exception 'reader expired'; end if;
-  return query select * from public.posts where visibility in ('public','members')
+  select r.id into viewer from journal_private.reader_sessions s join journal_private.readers r on r.id=s.reader_id
+    where s.digest=sha256(convert_to(token,'UTF8')) and s.expires_at>now() and r.status='approved';
+  if not found then raise exception 'reader expired'; end if;
+  return query select * from public.posts where journal_private.reader_can_see(visibility,author_id,viewer)
     order by date desc,id limit 100 offset greatest(0,skip_rows);
 end $$;
 create function public.member_posts(token text,skip_rows int default 0) returns setof public.posts
@@ -294,7 +303,7 @@ begin
   end if;
   if action is null or action not in ('stats','read','like','unlike','comment','reply','remove') then raise exception 'invalid action'; end if;
   if action <> 'stats' and not exists(select 1 from public.posts where id=article
-    and (admin or visibility='public' or (visibility='members' and member_id is not null)))
+    and (admin or journal_private.reader_can_see(visibility,author_id,member_id)))
     then raise exception 'missing article'; end if;
   if action='like' then
     insert into journal_private.likes(post_id,reader,seen,by_author,nickname) values(article,who,admin,admin,display_name) on conflict do nothing;
@@ -323,7 +332,7 @@ begin
     'liked',exists(select 1 from journal_private.likes l where l.post_id=p.id and l.reader=who),
     'count',(select count(*) from journal_private.comments c where c.post_id=p.id)
   )), '{}'::jsonb) into counts from public.posts p where (action='stats' or p.id=article)
-    and (admin or p.visibility='public' or (p.visibility='members' and member_id is not null));
+    and (admin or journal_private.reader_can_see(p.visibility,p.author_id,member_id));
   if action in ('read','comment','reply','remove') then
     -- A page contains complete conversations. Latest activity brings a thread to the top.
     with threads as (
@@ -458,7 +467,42 @@ create index reader_submissions_time on journal_private.submissions(reader_id,cr
 create index submissions_queue on journal_private.submissions(created_at desc,id desc) where status='pending';
 create index submissions_history on journal_private.submissions(reviewed_at desc,id desc) where reviewed_at is not null;
 
-create function journal_private.my_submissions(token text, draft jsonb, version_id uuid, skip_rows int)
+-- Deleted manuscripts still count toward today's limit, without retaining their content.
+alter table journal_private.readers add column deleted_on date, add column deleted_count int not null default 0;
+alter table journal_private.submissions add column visibility text not null default 'public'
+  check (visibility in ('public','members','self'));
+
+create function journal_private.delete_submission(token text,version_id uuid)
+returns text language plpgsql security definer set search_path='' as $$
+declare
+  viewer uuid;
+  article text;
+  day_cn date:=(now() at time zone 'Asia/Shanghai')::date;
+  used int;
+begin
+  select r.id into viewer from journal_private.readers r join journal_private.reader_sessions s on s.reader_id=r.id
+    where s.digest=sha256(convert_to(token,'UTF8')) and s.expires_at>now() and r.status='approved'
+    for update of r;
+  if not found then raise exception 'reader expired'; end if;
+  select post_id into article from journal_private.submissions
+    where id=version_id and reader_id=viewer and latest for update;
+  if not found then raise exception 'submission changed'; end if;
+  with removed as (
+    delete from journal_private.submissions where post_id=article and reader_id=viewer returning created_at
+  ) select count(*) into used from removed where (created_at at time zone 'Asia/Shanghai')::date=day_cn;
+  update journal_private.readers set deleted_on=day_cn,
+    deleted_count=used+case when deleted_on=day_cn then deleted_count else 0 end where id=viewer;
+  delete from public.posts where id=article and author_id=viewer;
+  return article;
+end $$;
+create function public.delete_submission(token text,version_id uuid)
+returns text language sql security invoker set search_path='' as $$
+  select journal_private.delete_submission(token,version_id)
+$$;
+revoke all on function journal_private.delete_submission,public.delete_submission from public,anon,authenticated;
+grant execute on function journal_private.delete_submission,public.delete_submission to anon;
+
+create or replace function journal_private.my_submissions(token text, draft jsonb, version_id uuid, skip_rows int)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   account journal_private.readers%rowtype;
@@ -469,6 +513,7 @@ declare
   content text;
   address text;
   memo text;
+  audience text;
   start_day timestamptz := date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai';
 begin
   -- Serialize submissions for one account, including different browser sessions.
@@ -479,6 +524,7 @@ begin
   if not found then raise exception 'reader expired'; end if;
   select count(*) into daily from journal_private.submissions
     where reader_id=account.id and created_at>=start_day;
+  if account.deleted_on=(now() at time zone 'Asia/Shanghai')::date then daily:=daily+account.deleted_count; end if;
   if draft is not null then
     if daily>=3 then raise exception 'submission limit'; end if;
     headline:=btrim(draft->>'title');
@@ -500,13 +546,16 @@ begin
       update journal_private.submissions set latest=false,
         status=case when status='pending' then 'replaced' else status end where id=version_id;
     end if;
-    insert into journal_private.submissions(post_id,reader_id,nickname,title,body,category,cover,contact,note)
+    audience:=coalesce(draft->>'visibility',previous.visibility,'public');
+    if audience not in ('public','members','self') then raise exception 'invalid visibility'; end if;
+    insert into journal_private.submissions(post_id,reader_id,nickname,title,body,category,cover,contact,note,visibility)
       values(coalesce(previous.post_id,gen_random_uuid()::text),account.id,account.nickname,headline,content,
-        draft->>'category',draft->>'cover',address,memo);
+        draft->>'category',draft->>'cover',address,memo,audience);
     daily:=daily+1;
   end if;
   select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc,t.id desc),'[]'::jsonb) into entries from (
-    select s.id,s.title,s.body,s.category,s.cover,s.contact,s.note,s.status,s.created_at,s.reviewed_at,p.id as published
+    select s.id,s.title,s.body,s.category,s.cover,s.contact,s.note,s.status,s.visibility,s.created_at,s.reviewed_at,
+      p.id as published,p.visibility as published_visibility
       from journal_private.submissions s left join public.posts p on p.id=s.post_id
       where s.reader_id=account.id and s.latest and (draft is not null or version_id is null or s.id=version_id)
       order by s.created_at desc,s.id desc limit 21 offset greatest(0,skip_rows)
@@ -534,11 +583,11 @@ begin
       where id=version_id and status='pending' and latest returning * into item;
     if not found then raise exception 'submission changed'; end if;
     if decision='approved' then
-      insert into public.posts(id,title,category,date,summary,body,cover,author_name,author_id)
+      insert into public.posts(id,title,category,date,summary,body,cover,author_name,author_id,visibility)
       values(item.post_id,item.title,item.category,(now() at time zone 'Asia/Shanghai')::date,
-        left(regexp_replace(item.body,'[[:space:]]+',' ','g'),70),item.body,item.cover,item.nickname,item.reader_id)
+        left(regexp_replace(item.body,'[[:space:]]+',' ','g'),70),item.body,item.cover,item.nickname,item.reader_id,item.visibility)
       on conflict(id) do update set title=excluded.title,category=excluded.category,date=excluded.date,
-        summary=excluded.summary,body=excluded.body,cover=excluded.cover,revision=gen_random_uuid()
+        summary=excluded.summary,body=excluded.body,cover=excluded.cover,visibility=excluded.visibility,revision=gen_random_uuid()
         where posts.author_id=excluded.author_id
       returning * into published;
       if not found then raise exception 'submission changed'; end if;
@@ -546,7 +595,7 @@ begin
   end if;
   select coalesce(jsonb_agg(to_jsonb(t) order by coalesce(t.reviewed_at,t.created_at) desc,t.id desc),'[]'::jsonb)
     into entries from (
-      select s.id,s.nickname,s.title,s.category,s.body,s.cover,s.status,s.created_at,s.reviewed_at,
+      select s.id,s.nickname,s.title,s.category,s.body,s.cover,s.status,s.visibility,s.created_at,s.reviewed_at,
         case when not history then s.contact end as contact,case when not history then s.note end as note,
         p.id as published
       from journal_private.submissions s left join public.posts p on p.id=s.post_id

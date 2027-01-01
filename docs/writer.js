@@ -1,9 +1,9 @@
-import { articleReview } from './submissions.js?v=11'
-import { faqReview } from './faq.js?v=11'
-import { requests } from './accounts.js?v=11'
-import { openReply, replyContext } from './replies.js?v=11'
+import { articleReview, contributor } from './submissions.js?v=12'
+import { faqReview } from './faq.js?v=12'
+import { readerPage, requests } from './accounts.js?v=12'
+import { openReply, replyContext } from './replies.js?v=12'
 import { inboxStatus, authorMessages, managePosts, reactions, react, signedIn, login, logout, writePost,
-  changePassword, audiences, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=11'
+  changePassword, audiences, readerName, categories, covers, articles, escapeText as esc, markdown, save, read, notify } from './store.js?v=12'
 
 function today() {
   const d = new Date()
@@ -19,7 +19,8 @@ function download(name, content) {
 
 function signIn(app,icon) {
   app.innerHTML=`<section class="page signin">
-    <h1>站长登录</h1><p class="muted">仅限站长。普通用户请前往 <a class="view-link" href="#/account">读者登录</a>。</p>
+    <h1>登录工作台</h1>
+    <div class="reader-links login-switch"><a href="#/write">← 读者登录</a><strong>站长登录</strong></div>
     <form method="post">
     <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
     <p role="alert"></p>
@@ -34,7 +35,9 @@ function signIn(app,icon) {
     form.querySelector('[role=alert]').textContent='正在验证…'
     try {
       await login(form.elements.password.value,form)
-      if (form.isConnected) writer(app,icon)
+      if (!form.isConnected) return
+      if(location.hash==='#/write/owner') location.replace('#/write')
+      else writer(app,icon)
     } catch(error) {
       form.querySelector('[role=alert]').textContent=error.message
     } finally {button.disabled=false}
@@ -60,9 +63,17 @@ function migrateDraft() {
 }
 
 export function writer(app,icon) {
-  if(!signedIn()) return signIn(app,icon)
-  migrateDraft()
   const [,,section,part]=location.hash.split('/')
+  if(!signedIn()) {
+    const adminPage=['owner','messages','requests','review','faq'].includes(section)
+    if(readerName()) {
+      if(adminPage) return location.replace('#/write')
+      return contributor(app,icon,section,part)
+    }
+    if(adminPage) return signIn(app,icon)
+    return readerPage(app,false,icon,()=>writer(app,icon))
+  }
+  migrateDraft()
   const inbox=section==='messages'
   const reviewing=section==='requests'
   const moderating=section==='review'
@@ -84,10 +95,10 @@ export function writer(app,icon) {
     })
     return
   }
-  document.title=(questions?'FAQ 审核':moderating?'文章审核':reviewing?'注册请求':inbox?'消息中心':'作者工作台')+' · 山间来信'
+  document.title=(questions?'FAQ 审核':moderating?'文章审核':reviewing?'注册请求':inbox?'消息中心':'工作台')+' · 山间来信'
   app.innerHTML=`<div class="studio">
     <div class="studio-head">
-      <h1>作者工作台</h1>
+      <h1>工作台</h1>
       <button id="account">修改密码</button><span></span><button id="exit">退出登录</button>
     </div>
     <div class="studio-tabs">
@@ -117,7 +128,8 @@ export function writer(app,icon) {
     listState.selected.clear()
     inMemoryDrafts.clear()
     const pending=logout()
-    signIn(app,icon)
+    if(location.hash==='#/write') writer(app,icon)
+    else location.replace('#/write')
     try {await pending} catch {notify('本机已退出，远程会话注销未确认')}
   }
   $('#passwordForm').onsubmit=async e=>{
@@ -446,7 +458,7 @@ function editArticle(root,icon,post,onFinish) {
       <div class="row meta-fields">
         <label>分类 <select name="category">${categories.map(c=>`<option>${c}</option>`).join('')}</select></label>
         <label>日期 <input name="date" type="date" required min="1900-01-01" max="9999-12-31"></label>
-        <label>可见范围 <select name="visibility" required>${Object.entries(audiences).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
+        <label>可见范围 <select name="visibility" required>${Object.entries(audiences).filter(([key])=>key!=='self'||post?.author_id).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
         ${post?`<a class="view-link" href="#/post/${post.id}">查看原文 ${icon('arrow')}</a>`:''}
       </div>
       <details class="art-picker">

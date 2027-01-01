@@ -1,4 +1,4 @@
-import { readerName, signedIn, escapeText as esc, react, notify } from './store.js?v=11'
+import { readerName, signedIn, escapeText as esc, react, notify } from './store.js?v=12'
 
 export function replyContext(item) {
   if(!item.thread_id) return ''
